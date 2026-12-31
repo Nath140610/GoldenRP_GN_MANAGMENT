@@ -41,7 +41,7 @@ select.champ option { background: var(--carte); }
 header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 20px 0 16px; background: var(--panneau); border-bottom: 1px solid var(--filet); min-width: 0; }
 header > img { width: 36px; height: 36px; border-radius: 10px; }
 header h1, #serveur { font-size: 18px; font-weight: 600; white-space: nowrap; }
-#serveur { background: var(--panneau); border: 0; padding: 4px; max-width: 260px; }
+#serveur { background: var(--panneau); border: 0; padding: 4px; max-width: 400px; min-width: 0; flex-shrink: 1; text-overflow: ellipsis; }
 #etat { color: var(--second); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #etat.erreur { color: var(--alerte); }
 .fin { margin-left: auto; display: flex; gap: 8px; }
@@ -66,6 +66,13 @@ main { overflow-y: auto; padding: 20px 24px 96px; }
 .barre .btn { margin-left: auto; }
 #compte { color: var(--discret); font-size: 14px; font-variant-numeric: tabular-nums; }
 .aide { color: var(--second); margin-bottom: 20px; max-width: 64ch; }
+#bandeau { margin-bottom: 20px; color: var(--second); }
+/* Serveur d'un autre : le propriétaire du bot regarde sans pouvoir modifier. */
+.lecture :is(#cote, #annuler, #insignes, #nouvelle, .aide, .envoi, .actions, .ajout, .poignee, .puce .x) { display: none; }
+.lecture main { grid-column: 1 / 3; }
+.lecture .equipe { grid-template-columns: 88px minmax(0, 1fr); padding-left: 8px; }
+.lecture .galon, .lecture .nom, .lecture #titre-image { pointer-events: none; }
+.lecture .puce { cursor: default; padding-right: 12px; }
 .equipe { position: relative; margin: 0 0 10px calc(var(--p) * 32px); display: grid; grid-template-columns: 24px 88px minmax(0, 1fr) auto;
   background: var(--carte); border: 1px solid var(--filet); border-radius: 12px; min-height: 100px; }
 .equipe[data-lie]::before { content: ""; position: absolute; left: -17px; top: -11px; width: 16px; height: calc(var(--h, 0px) + 60px);
@@ -191,6 +198,8 @@ h3 { font-size: 15px; color: var(--second); margin: 24px 0 12px; }
   .equipe { margin-left: calc(var(--p) * 16px); grid-template-columns: 24px 64px minmax(0, 1fr); }
   .equipe[data-lie]::before { left: -9px; width: 8px; }
   .galon img { width: 56px; height: 56px; }
+  .lecture main { grid-column: 1; }
+  .lecture .equipe { grid-template-columns: 64px minmax(0, 1fr); }
   .actions { grid-column: 3; padding: 0 8px 10px 4px; }
   .atelier, .deux { grid-template-columns: minmax(0, 1fr); }
   .etabli { min-height: 0; } #a-grand { width: 144px; height: 144px; }

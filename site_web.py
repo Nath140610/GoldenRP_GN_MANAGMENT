@@ -1,7 +1,8 @@
 """Site de configuration.
 
 En ligne (Render) : connexion avec Discord, et chacun ne voit que les serveurs où il a la
-permission « Gérer le serveur ». Sur un PC, sans DISCORD_CLIENT_SECRET : le site n'écoute que
+permission « Gérer le serveur ». Le propriétaire du bot peut aussi consulter les autres, sans
+rien pouvoir y modifier. Sur un PC, sans DISCORD_CLIENT_SECRET : le site n'écoute que
 sur 127.0.0.1 et demande une clé tirée au hasard à chaque lancement.
 """
 import asyncio
@@ -141,6 +142,13 @@ class Site:
         membre = guild.get_member(uid)
         return bool(membre and membre.guild_permissions.manage_guild)
 
+    def proprietaire(self, uid):
+        """Le compte Discord qui possède l'application du bot, tel que Discord l'indique."""
+        app = self.moteur.application
+        if not self.en_ligne or not app:
+            return False
+        return uid == (app.team.owner_id if app.team else app.owner.id)
+
     def cookie(self, reponse, nom, valeur, duree):
         reponse.set_cookie(nom, valeur, max_age=duree, httponly=True, samesite="Lax",
                            secure=self.url.startswith("https://"), path="/")
@@ -208,10 +216,12 @@ class Site:
 
     # ------------------------------------------------------------ API
 
-    def serveur(self, requete):
+    def serveur(self, requete, lecture=False):
         ident = requete.match_info["id"]
         guild = self.moteur.get_guild(int(ident)) if ident.isdigit() else None
-        if guild is None or not self.autorise(guild, requete["uid"]):
+        permis = guild and (self.autorise(guild, requete["uid"])
+                            or lecture and self.proprietaire(requete["uid"]))
+        if not permis:
             raise ValueError("Serveur introuvable, ou tu n'as pas le droit de le gérer")
         return guild
 
@@ -252,28 +262,44 @@ class Site:
     async def etat(self, requete):
         if not self.moteur.is_ready():
             return web.json_response({"erreur": "Le bot démarre"}, status=503)
-        serveurs = []
+        serveurs, proprio = [], self.proprietaire(requete["uid"])
         for g in sorted(self.moteur.guilds, key=lambda g: g.name.lower()):
-            if not self.autorise(g, requete["uid"]):
+            lecture = not self.autorise(g, requete["uid"])
+            if lecture and not proprio:
                 continue
             c = self.moteur.base.conf(g.id)
+            places = {m for e in c.get("equipes", []) for m in e["membres"]}
             serveurs.append({
-                "id": str(g.id), "nom": g.name,
+                "id": str(g.id), "nom": g.name, "lecture": lecture,
+                "modif": self.derniere(g, c) if proprio else None,
                 "icone": g.icon.replace(size=128, static_format="png").url if g.icon else None,
                 "titre": c.get("titre", ""),
                 "salon": str(c["salon"]) if c.get("message") else None,
                 "salons": [{"id": str(s.id), "nom": s.name} for s in g.text_channels
-                           if s.permissions_for(g.me).send_messages
+                           if not lecture and s.permissions_for(g.me).send_messages
                            and s.permissions_for(g.me).attach_files],
                 "membres": [{"id": str(m.id), "nom": m.display_name, "pseudo": m.name,
                              "avatar": m.display_avatar.replace(size=64).url}
                             for m in sorted(g.members, key=lambda m: m.display_name.lower())
-                            if not m.bot],
+                            # En lecture seule, on n'envoie que les membres déjà placés.
+                            if not m.bot and (not lecture or str(m.id) in places)],
                 "equipes": c.get("equipes", []), "codes": self.codes(c), "persos": self.persos(c)})
         fixe = await asyncio.to_thread(self.bibliotheque)
         return web.json_response({"serveurs": serveurs, "max": equipes.MAX_EQUIPES,
                                   "en_ligne": self.en_ligne, "invitation": self.moteur.invitation,
                                   **fixe})
+
+    @staticmethod
+    def signe(c, uid):
+        if uid:
+            c["modif"] = {"par": str(uid), "le": int(time.time())}
+
+    @staticmethod
+    def derniere(guild, c):
+        if not c.get("modif"):
+            return None
+        membre = guild.get_member(int(c["modif"]["par"]))
+        return {"le": c["modif"]["le"], "par": membre.display_name if membre else None}
 
     async def enregistrer(self, requete):
         guild, corps = self.serveur(requete), await self.corps(requete)
@@ -281,6 +307,7 @@ class Site:
         c = self.moteur.base.conf(guild.id)
         c["equipes"] = liste
         c["titre"] = " ".join(str(corps.get("titre") or "").split())[:60]
+        self.signe(c, requete["uid"])
         await self.moteur.base.sauver(guild.id)
         self.moteur.programmer(guild)
         return web.json_response({"codes": self.codes(c)})
@@ -290,6 +317,7 @@ class Site:
         liste = await asyncio.to_thread(equipes.valider_persos, corps.get("persos"))
         c = self.moteur.base.conf(guild.id)
         c["persos"] = liste
+        self.signe(c, requete["uid"])
         await self.moteur.base.sauver(guild.id)
         self.moteur.programmer(guild)
         return web.json_response({"persos": await asyncio.to_thread(self.persos, c),
@@ -321,7 +349,7 @@ class Site:
         return web.json_response({"salon": str(salon.id)})
 
     async def apercu(self, requete):
-        guild = self.serveur(requete)
+        guild = self.serveur(requete, lecture=True)
         if not self.moteur.base.conf(guild.id).get("equipes"):
             return web.json_response({"planches": []})
         async with self.dessins:

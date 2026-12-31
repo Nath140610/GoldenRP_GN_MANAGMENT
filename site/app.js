@@ -43,6 +43,7 @@ function estSous(id, ancetre) {
   return false;
 }
 function change(action) {
+  if (g.lecture) return;
   passe.push(JSON.stringify(g.equipes));
   if (passe.length > 60) passe.shift();
   action();
@@ -50,6 +51,7 @@ function change(action) {
   enregistrer();
 }
 function enregistrer() {
+  if (g.lecture) return;
   dire('Enregistrement…');
   clearTimeout(minuteur);
   minuteur = setTimeout(envoyer, 350);
@@ -121,7 +123,8 @@ function dessiner() {
   const defile = $('zone').scrollTop;
   const lignes = ranger();
   $('equipes').replaceChildren(...lignes.map(([e, p]) => ligne(e, p)));
-  if (!lignes.length) $('equipes').append(el('div', { className: 'accueil' },
+  if (!lignes.length && g.lecture) $('equipes').append(el('p', { className: 'vide', textContent: 'Aucune équipe créée sur ce serveur' }));
+  else if (!lignes.length) $('equipes').append(el('div', { className: 'accueil' },
     el('h2', { textContent: 'Commence par une équipe' }),
     el('p', { textContent: 'Par exemple « Général », puis « Colonel » en dessous.' }),
     el('button', { className: 'btn fort', textContent: 'Créer la première équipe', onclick: () => creer(null) })));
@@ -151,7 +154,7 @@ function ligne(e, p) {
   const poignee = el('button', { className: 'poignee', html: GRIP,
     title: 'Glisser pour déplacer, ou utiliser les flèches du clavier', 'aria-label': `Déplacer ${e.nom}`, onkeydown: ev => clavier(e, ev) });
   saisir(poignee, n, { type: 'equipe', id: e.id });
-  const nom = el('input', { className: 'nom', value: e.nom, maxLength: 60, 'aria-label': "Nom de l'équipe" });
+  const nom = el('input', { className: 'nom', value: e.nom, maxLength: 60, 'aria-label': "Nom de l'équipe", readOnly: !!g.lecture, tabIndex: g.lecture ? -1 : 0 });
   nom.onkeydown = ev => { if (ev.key === 'Enter') nom.blur(); if (ev.key === 'Escape') { nom.value = e.nom; nom.blur(); } };
   // Sans tout redessiner : sinon le clic qui fait quitter le champ serait perdu.
   nom.onchange = () => {
@@ -172,7 +175,7 @@ function ligne(e, p) {
     return x;
   }).filter(Boolean);
   n.append(poignee,
-    el('button', { className: 'galon', title: "Changer l'insigne", onclick: () => ouvrirInsignes(e) },
+    el('button', { className: 'galon', title: "Changer l'insigne", disabled: !!g.lecture, onclick: () => ouvrirInsignes(e) },
       el('img', { src: v.image, alt: v.nom, draggable: false })),
     el('div', { className: 'corps' }, nom, el('div', { className: 'puces' }, ...puces,
       el('button', { className: 'ajout', textContent: 'Ajouter', onclick: () => choisirMembre(e) }))),
@@ -202,7 +205,7 @@ function listeMembres() {
 let attente = null, fantome = null, dernier = null;
 function saisir(prise, noeud, quoi) {
   prise.addEventListener('pointerdown', ev => {
-    if (ev.button || ev.target.closest('.x')) return;
+    if (g.lecture || ev.button || ev.target.closest('.x')) return;
     attente = { quoi, noeud, x: ev.clientX, y: ev.clientY };
   });
 }
@@ -482,6 +485,12 @@ $('publier').onclick = async () => {
 };
 function choisirServeur(id) {
   g = etat.serveurs.find(s => s.id === id); g.index = {}; passe = [];
+  document.body.classList.toggle('lecture', g.lecture);
+  $('titre-image').readOnly = g.lecture;
+  const quand = g.modif && new Date(g.modif.le * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
+  const modif = quand ? `Dernière modification le ${quand}${g.modif.par ? ` par ${g.modif.par}` : ''}` : '';
+  $('bandeau').textContent = [g.lecture && 'Lecture seule, tu ne gères pas ce serveur', modif].filter(Boolean).join('. ');
+  $('bandeau').hidden = !$('bandeau').textContent;
   $('titre').textContent = g.nom; document.title = `Équipes de ${g.nom}`;
   $('icone').src = g.icone || '/s/logo.png';
   $('titre-image').value = g.titre; $('titre-image').placeholder = g.nom;
@@ -489,7 +498,7 @@ function choisirServeur(id) {
   if (g.salon) $('salon').value = g.salon;
   $('planches').replaceChildren();
   boutonPublier(); dessiner(); rafraichirApercu();
-  dire(g.salon ? 'À jour' : '');
+  dire(g.lecture ? (g.salon ? 'Publié dans Discord' : 'Pas encore publié') : g.salon ? 'À jour' : '');
 }
 $('sortir').onclick = async () => { if (minuteur) envoyer(); await envoi; await api('deconnexion', 'POST').catch(() => {}); location.href = '/'; };
 addEventListener('beforeunload', ev => { if (minuteur) ev.preventDefault(); });
@@ -507,10 +516,16 @@ async function lancer() {
   if (!etat.serveurs.length) { document.body.classList.add('aucun'); return dire(''); }
   if (etat.serveurs.length > 1) {
     $('titre').hidden = true; $('serveur').hidden = false;
-    $('serveur').append(...etat.serveurs.map(s => el('option', { value: s.id, textContent: s.nom })));
+    const choix = s => el('option', { value: s.id, textContent: s.nom });
+    const avancement = s => `${s.nom} (${s.equipes.length ? `${s.equipes.length} équipe${s.equipes.length > 1 ? 's' : ''}` : 'vide'})`;
+    const miens = etat.serveurs.filter(s => !s.lecture), autres = etat.serveurs.filter(s => s.lecture);
+    autres.sort((a, b) => (b.modif?.le || 0) - (a.modif?.le || 0) || b.equipes.length - a.equipes.length);
+    if (!autres.length) $('serveur').append(...miens.map(choix));
+    else for (const [label, liste] of [['Mes serveurs', miens], ['Autres serveurs', autres]]) if (liste.length)
+      $('serveur').append(el('optgroup', { label }, ...liste.map(s => el('option', { value: s.id, textContent: avancement(s) }))));
     $('serveur').onchange = async () => { if (minuteur) envoyer(); await envoi; choisirServeur($('serveur').value); };
   }
-  const premier = etat.serveurs.find(s => s.equipes.length) || etat.serveurs[0];
+  const premier = etat.serveurs.find(s => !s.lecture && s.equipes.length) || etat.serveurs.find(s => !s.lecture) || etat.serveurs.find(s => s.equipes.length) || etat.serveurs[0];
   $('serveur').value = premier.id; choisirServeur(premier.id);
 }
 lancer();

@@ -47,7 +47,7 @@ touche à rien d'autre. Les tables se créent toutes seules.
 2. Onglet **Bot** : active **Server Members Intent**.
 
 Ouvre ensuite le site, connecte-toi avec Discord et clique sur **Inviter le bot**. Seules les personnes
-qui ont la permission « Gérer le serveur » peuvent modifier un serveur.
+qui ont la permission « Gérer le serveur » peuvent modifier un serveur. Le propriétaire du bot voit en plus tous les autres serveurs, en lecture seule.
 
 ### À savoir
 
