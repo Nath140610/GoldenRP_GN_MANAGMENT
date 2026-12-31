@@ -91,7 +91,9 @@ def lire_token():
 def preparer():
     """Obtient un token valide et vérifie l'accès à la liste des membres."""
     if os.environ.get("DISCORD_TOKEN"):
-        return os.environ["DISCORD_TOKEN"].strip()
+        # Accepte aussi la ligne entière copiée depuis .env, avec ou sans guillemets.
+        colle = os.environ["DISCORD_TOKEN"].strip()
+        return colle.removeprefix("DISCORD_TOKEN=").strip().strip("\"'")
     if not sys.stdin.isatty() and not lire_token():
         sys.exit("DISCORD_TOKEN n'est pas défini.")
     token = "" if "--token" in sys.argv else lire_token()

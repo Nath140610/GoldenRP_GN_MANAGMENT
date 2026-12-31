@@ -46,7 +46,7 @@ class Site:
 
     def __init__(self, moteur):
         self.moteur = moteur
-        self.secret = os.environ.get("DISCORD_CLIENT_SECRET", "")
+        self.secret = os.environ.get("DISCORD_CLIENT_SECRET", "").strip()
         self.en_ligne = bool(self.secret)
         self.port = int(os.environ.get("PORT") or 8420)
         self.cle = secrets.token_urlsafe(24)
