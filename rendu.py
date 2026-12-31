@@ -297,18 +297,33 @@ class Promu:
 PROMUS_PAR_IMAGE = 5
 
 
+def en_tete(img, h, icone, gros, petit):
+    """Bandeau bleu nuit : écusson, titre et marquage."""
+    tissu(img, 0, 0, L, h)
+    bandes(img, 898, 0, h)
+    ecusson(img, icone, BANDE / 2 + 6, h / 2, 132)
+    d, gros, taille = ImageDraw.Draw(img), propre(gros), 70
+    while taille > 46 and largeur(gros, taille) > 660:
+        taille -= 4
+    ecrire(d, (X_NOM, h / 2 - 16), tronque(gros, taille, 660), taille, FEUILLE)
+    ecrire(d, (X_NOM, h / 2 + 42), tronque(propre(petit), 34, 640, False), 34, CLAIR, gras=False)
+
+
+def bandeau(titre, nom_serveur, icone=None):
+    """Image du message qui porte le bouton d'un formulaire."""
+    img = Image.new("RGB", (L * E, 208 * E), DRAP)
+    en_tete(img, 208, icone, titre, nom_serveur)
+    return exporter(img, L, 208)
+
+
 def promotion(promus, icone=None, nom_serveur=""):
     """Une image annonçant de un à cinq promus."""
     entete, rang = 208, 252
     h = entete + rang * len(promus)
     img = Image.new("RGB", (L * E, h * E), FEUILLE)
-    tissu(img, 0, 0, L, entete)
     tissu(img, 0, entete, BANDE, h)
-    bandes(img, 898, 0, entete)
-    ecusson(img, icone, BANDE / 2 + 6, entete / 2, 132)
+    en_tete(img, entete, icone, "Promotions" if len(promus) > 1 else "Promotion", nom_serveur)
     d = ImageDraw.Draw(img)
-    ecrire(d, (X_NOM, 88), "Promotions" if len(promus) > 1 else "Promotion", 70, FEUILLE)
-    ecrire(d, (X_NOM, 146), tronque(propre(nom_serveur), 34, 640, False), 34, CLAIR, gras=False)
     cote, x = 180, X_NOM + 180 + 36
     place = L - MARGE - x
     for i, p in enumerate(promus):

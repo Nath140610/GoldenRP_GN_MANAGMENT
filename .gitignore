@@ -5,3 +5,5 @@ donnees.json
 donnees.tmp
 apercu/
 .claude/
+demandes.json
+demandes.tmp

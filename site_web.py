@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -21,6 +22,7 @@ import discord
 from aiohttp import web
 
 import equipes
+import formulaires
 import insignes
 import rendu
 
@@ -32,6 +34,8 @@ CSP = ("default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; "
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 STATIQUES = {
+    "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
+    "commun.js": SITE / "commun.js", "pages.css": SITE / "pages.css",
     "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
     "logo.png": rendu.ECUSSON, "barlow-500.woff2": POLICES / "barlow-500.woff2",
     "barlow-600.woff2": POLICES / "barlow-600.woff2",
@@ -43,7 +47,7 @@ def en_base64(octets):
 
 
 class Site:
-    """`moteur` est le bot : guilds, get_guild, base, programmer, surveiller, publier, planches."""
+    """`moteur` est le bot : guilds, get_guild, base, programmer, publier, planches, etc."""
 
     def __init__(self, moteur):
         self.moteur = moteur
@@ -66,6 +70,19 @@ class Site:
         app = web.Application(middlewares=[self.garde], client_max_size=6 * 1024 * 1024)
         app.add_routes([
             web.get("/", self.accueil), web.get("/sante", self.sante),
+            web.get("/formulaires", self.page_staff),
+            *(web.get(c, self.page_demande) for c in (
+                "/demande", "/demande/{id}/{f}", "/demand", "/DEMANDE", "/DEMAND")),
+            web.get("/api/demande", self.mes_formulaires),
+            web.get("/api/demande/{id}/{f}", self.voir_formulaire),
+            web.post("/api/demande/{id}/{f}", self.deposer),
+            web.get("/api/serveurs", self.mes_serveurs),
+            web.get("/api/serveurs/{id}/formulaires", self.lister_formulaires),
+            web.put("/api/serveurs/{id}/formulaires/{f}", self.enregistrer_formulaire),
+            web.delete("/api/serveurs/{id}/formulaires/{f}", self.supprimer_formulaire),
+            web.post("/api/serveurs/{id}/formulaires/{f}/publier", self.publier_formulaire),
+            web.get("/api/serveurs/{id}/demandes", self.lister_demandes),
+            web.post("/api/serveurs/{id}/demandes/{d}", self.trancher),
             web.get("/s/{fichier}", self.statique),
             web.get("/connexion", self.connexion), web.get("/retour", self.retour),
             web.post("/api/deconnexion", self.deconnexion),
@@ -154,14 +171,18 @@ class Site:
         reponse.set_cookie(nom, valeur, max_age=duree, httponly=True, samesite="Lax",
                            secure=self.url.startswith("https://"), path="/")
 
-    async def connexion(self, _):
+    async def connexion(self, requete):
         if not self.en_ligne:
             raise web.HTTPFound("/")
         etat = secrets.token_urlsafe(24)
         reponse = web.HTTPFound("https://discord.com/oauth2/authorize?" + urlencode({
             "client_id": self.moteur.application_id, "response_type": "code", "scope": "identify",
             "redirect_uri": self.url + "/retour", "state": etat, "prompt": "none"}))
-        self.cookie(reponse, "etat", self.signer({"etat": etat, "fin": time.time() + 600}), 600)
+        # Après la connexion, on revient à la page demandée, si c'est bien une des nôtres.
+        vers = requete.query.get("vers", "")
+        if not re.fullmatch(r"/demande(/\d{1,21}/[a-z0-9]{1,32})?|/formulaires(\?serveur=\d{1,21})?", vers):
+            vers = "/"
+        self.cookie(reponse, "etat", self.signer({"etat": etat, "vers": vers, "fin": time.time() + 600}), 600)
         return reponse
 
     async def retour(self, requete):
@@ -189,7 +210,7 @@ class Site:
         except (aiohttp.ClientError, asyncio.TimeoutError, KeyError) as e:
             print(f"Connexion Discord refusée : {type(e).__name__} {getattr(e, 'status', '')}")
             raise web.HTTPFound("/#erreur")
-        reponse = web.HTTPFound("/")
+        reponse = web.HTTPFound(attendu.get("vers", "/"))
         self.cookie(reponse, "session", self.signer({"uid": uid, "fin": time.time() + DUREE}), DUREE)
         reponse.del_cookie("etat", path="/")
         return reponse
@@ -207,6 +228,12 @@ class Site:
     async def accueil(self, requete):
         connecte = not self.en_ligne or self.identite(requete) is not None
         return web.FileResponse(SITE / ("index.html" if connecte else "connexion.html"))
+
+    async def page_staff(self, requete):
+        return web.FileResponse(SITE / "formulaires.html")
+
+    async def page_demande(self, requete):
+        return web.FileResponse(SITE / "demande.html")
 
     async def statique(self, requete):
         fichier = STATIQUES.get(requete.match_info["fichier"])
@@ -352,6 +379,163 @@ class Site:
         if not isinstance(salon, discord.TextChannel):
             raise ValueError("Choisis un salon")
         return salon
+
+    # ------------------------------------------------------------ formulaires, côté membre
+
+    @staticmethod
+    def icone(guild):
+        return guild.icon.replace(size=128, static_format="png").url if guild.icon else None
+
+    def formulaire(self, requete, guild):
+        for f in self.moteur.base.conf(guild.id).get("formulaires", []):
+            if f["id"] == requete.match_info["f"]:
+                return f
+        raise ValueError("Ce formulaire n'existe plus")
+
+    def membre(self, requete):
+        """Le serveur et le membre connecté : il suffit d'être sur le serveur pour répondre."""
+        if not self.moteur.is_ready():
+            raise ValueError("Le bot démarre, réessaie dans quelques secondes")
+        ident = requete.match_info["id"]
+        guild = self.moteur.get_guild(int(ident)) if ident.isdigit() else None
+        membre = guild and guild.get_member(requete["uid"])
+        if not membre:
+            raise ValueError("Rejoins d'abord le serveur Discord avec ce compte")
+        return guild, membre
+
+    async def mes_formulaires(self, requete):
+        res = [{"serveur": g.name, "icone": self.icone(g), "titre": f["titre"],
+                "lien": f"/demande/{g.id}/{f['id']}"}
+               for g in self.moteur.guilds if g.get_member(requete["uid"])
+               for f in self.moteur.base.conf(g.id).get("formulaires", [])
+               if f["ouvert"] and f.get("message")]
+        return web.json_response({"formulaires": res})
+
+    async def voir_formulaire(self, requete):
+        guild, membre = self.membre(requete)
+        f = self.formulaire(requete, guild)
+        d = await self.moteur.base.derniere(guild.id, f["id"], membre.id)
+        return web.json_response({
+            "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
+            "titre": f["titre"], "texte": f["texte"], "ouvert": f["ouvert"],
+            "questions": f["questions"] if f["ouvert"] else [],
+            "derniere": d and {k: d.get(k) for k in ("statut", "motif", "cree")}})
+
+    async def deposer(self, requete):
+        guild, membre = self.membre(requete)
+        f = self.formulaire(requete, guild)
+        if not f["ouvert"]:
+            raise ValueError("Les demandes sont fermées pour le moment")
+        reponses = formulaires.repondre(f, (await self.corps(requete)).get("reponses"))
+        d = await self.moteur.base.derniere(guild.id, f["id"], membre.id)
+        if d and d["statut"] != "attente" and time.time() - d["cree"] < 600:
+            raise ValueError("Attends dix minutes entre deux demandes")
+        await self.moteur.base.deposer(guild.id, f["id"], membre.id, {
+            "titre": f["titre"], "nom": membre.display_name, "reponses": reponses})
+        await self.moteur.signaler_demande(guild, f, membre)
+        return web.json_response({})
+
+    # ------------------------------------------------------------ formulaires, côté staff
+
+    async def mes_serveurs(self, requete):
+        """Seulement les serveurs que la personne gère : les réponses restent entre eux et leur staff."""
+        if not self.moteur.is_ready():
+            return web.json_response({"erreur": "Le bot démarre"}, status=503)
+        return web.json_response({"en_ligne": self.en_ligne, "serveurs": [
+            {"id": str(g.id), "nom": g.name, "icone": self.icone(g)}
+            for g in sorted(self.moteur.guilds, key=lambda g: g.name.lower())
+            if self.autorise(g, requete["uid"])]})
+
+    @staticmethod
+    def pour_site(f):
+        return {**f, "alerte": str(f["alerte"]) if f.get("alerte") else None,
+                "salon": str(f["salon"]) if f.get("message") else None, "message": None}
+
+    def peut_ecrire(self, guild, salon):
+        d = salon.permissions_for(guild.me)
+        return d.view_channel and d.send_messages and d.attach_files
+
+    async def lister_formulaires(self, requete):
+        guild = self.serveur(requete)
+        return web.json_response({
+            "formulaires": [self.pour_site(f)
+                            for f in self.moteur.base.conf(guild.id).get("formulaires", [])],
+            "salons": [{"id": str(s.id), "nom": s.name} for s in guild.text_channels
+                       if self.peut_ecrire(guild, s)]})
+
+    async def enregistrer_formulaire(self, requete):
+        guild = self.serveur(requete)
+        f = formulaires.valider(await self.corps(requete), requete.match_info["f"])
+        if f["alerte"]:
+            self.salon(guild, str(f["alerte"]))
+        c = self.moteur.base.conf(guild.id)
+        liste = c.setdefault("formulaires", [])
+        ancien = next((x for x in liste if x["id"] == f["id"]), None)
+        if ancien:
+            ancien.update(f)
+            f = ancien
+        elif len(liste) >= formulaires.MAX_FORMULAIRES:
+            raise ValueError(f"{formulaires.MAX_FORMULAIRES} formulaires au maximum")
+        else:
+            liste.append(f)
+        self.signe(c, requete["uid"])
+        await self.moteur.base.sauver(guild.id)
+        salon = guild.get_channel(f.get("salon") or 0)
+        if f.get("message") and salon:  # le message déjà posté suit les changements
+            await self.envoyer_formulaire(guild, f, salon)
+        return web.json_response(self.pour_site(f))
+
+    async def envoyer_formulaire(self, guild, f, salon):
+        try:
+            await self.moteur.publier_formulaire(guild, f, salon)
+        except discord.Forbidden:
+            raise ValueError("Le bot n'a pas le droit d'écrire dans ce salon")
+        except discord.HTTPException as e:
+            raise ValueError(f"Discord a refusé l'envoi : {e.text or e.status}")
+
+    async def publier_formulaire(self, requete):
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        f = self.formulaire(requete, guild)
+        if not self.en_ligne:
+            raise ValueError("Le bouton ne marche qu'avec le site en ligne")
+        await self.envoyer_formulaire(guild, f, self.salon(guild, str(corps.get("salon") or "")))
+        return web.json_response(self.pour_site(f))
+
+    async def supprimer_formulaire(self, requete):
+        guild = self.serveur(requete)
+        f, c = self.formulaire(requete, guild), self.moteur.base.conf(guild.id)
+        c["formulaires"].remove(f)
+        self.signe(c, requete["uid"])
+        await self.moteur.base.sauver(guild.id)
+        await self.moteur.retirer_formulaire(guild, f)
+        return web.json_response({})
+
+    async def lister_demandes(self, requete):
+        guild, statut = self.serveur(requete), requete.query.get("statut", "attente")
+        if statut not in formulaires.STATUTS:
+            raise ValueError("Format inattendu")
+        demandes = await self.moteur.base.lister(guild.id, statut)
+        for d in demandes:
+            m = guild.get_member(d["auteur"])
+            d["auteur"] = str(d["auteur"])
+            d["parti"] = m is None
+            d["pseudo"] = m.name if m else None
+            d["avatar"] = m.display_avatar.replace(size=128).url if m else None
+        return web.json_response({"demandes": demandes,
+                                  "nombres": await self.moteur.base.compter(guild.id)})
+
+    async def trancher(self, requete):
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        ident, statut = requete.match_info["d"], corps.get("statut")
+        if statut not in ("acceptee", "refusee") or not re.fullmatch(r"\d{1,15}", ident):
+            raise ValueError("Format inattendu")
+        staff = guild.get_member(requete["uid"])
+        d = await self.moteur.base.trancher(guild.id, int(ident), statut, {
+            "motif": formulaires.paragraphe(corps.get("motif"), 500),
+            "par": staff.display_name if staff else None, "le": int(time.time())})
+        if not d:
+            raise ValueError("Quelqu'un du staff a déjà répondu à cette demande")
+        return web.json_response({"prevenu": await self.moteur.annoncer_decision(guild, d)})
 
     async def essai_insigne(self, requete):
         corps = await self.corps(requete)

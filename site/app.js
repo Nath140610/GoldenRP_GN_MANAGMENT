@@ -508,6 +508,7 @@ function choisirServeur(id) {
   const modif = quand ? `Dernière modification le ${quand}${g.modif.par ? ` par ${g.modif.par}` : ''}` : '';
   $('bandeau').textContent = [g.lecture && 'Lecture seule, tu ne gères pas ce serveur', modif].filter(Boolean).join('. ');
   $('bandeau').hidden = !$('bandeau').textContent;
+  $('formulaires').href = `/formulaires?serveur=${g.id}${location.hash}`;
   $('titre').textContent = g.nom; document.title = `Équipes de ${g.nom}`;
   $('icone').src = g.icone || '/s/logo.png';
   $('titre-image').value = g.titre; $('titre-image').placeholder = g.nom;

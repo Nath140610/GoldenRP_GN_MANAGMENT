@@ -69,6 +69,13 @@ Sur le site, coche **Annoncer les promotions** et choisis un salon. Quand un mem
 plus haute, le bot poste une image une minute après le dernier changement. Une arrivée, une rétrogradation
 ou un passage au même niveau n'est pas annoncé.
 
+## Formulaires de demande
+
+Bouton **Formulaires** du site. Le staff compose les questions (texte court, texte long, QCM à une ou
+plusieurs réponses), puis envoie le bouton dans un salon. Les membres répondent sur `/demande` après
+s'être connectés avec Discord. Le staff accepte ou refuse, et la personne reçoit la réponse en message
+privé. Les réponses ne sont visibles que par ceux qui ont « Gérer le serveur » sur ce serveur.
+
 ## Commandes Discord
 
 - `/hierarchie configurer` : ouvre le site

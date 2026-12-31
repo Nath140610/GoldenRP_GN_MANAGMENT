@@ -318,6 +318,72 @@ class Bot(discord.Client):
         texte = "Félicitations à " + mentions([m for m, _, _ in promus], 3000)
         await salon.send(view=page(*galeries, ui.TextDisplay(texte)), files=fichiers)
 
+    # Formulaires de demande
+
+    async def publier_formulaire(self, guild, f, salon):
+        """Poste le bouton du formulaire, ou met à jour le message déjà présent dans ce salon."""
+        async with self.verrous.setdefault(("formulaire", guild.id, f["id"]), asyncio.Lock()):
+            image = await asyncio.to_thread(rendu.bandeau, f["titre"], guild.name,
+                                            await self.image(guild.icon))
+            fichier = discord.File(image, "formulaire.png")
+            elements = [ui.MediaGallery(discord.MediaGalleryItem("attachment://formulaire.png",
+                                                                 description=f["titre"]))]
+            if f["texte"]:
+                elements.append(ui.TextDisplay(f["texte"]))
+            if f["ouvert"]:
+                elements.append(ui.ActionRow(ui.Button(
+                    label="Faire une demande", url=f"{self.site.url}/demande/{guild.id}/{f['id']}")))
+            else:
+                elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
+            vue, ancien = page(*elements), guild.get_channel(f.get("salon") or 0)
+            if f.get("message") and ancien and ancien.id == salon.id:
+                try:
+                    await salon.get_partial_message(f["message"]).edit(view=vue, attachments=[fichier])
+                    return
+                except discord.NotFound:  # message supprimé à la main : on en poste un neuf
+                    fichier.reset()
+            message = await salon.send(view=vue, file=fichier)
+            await self.retirer_formulaire(guild, f)
+            f["salon"], f["message"] = salon.id, message.id
+            await self.base.sauver(guild.id)
+
+    async def retirer_formulaire(self, guild, f):
+        salon = guild.get_channel(f.get("salon") or 0)
+        if salon and f.get("message"):
+            try:
+                await salon.get_partial_message(f["message"]).delete()
+            except discord.HTTPException:
+                pass  # déjà supprimé
+
+    async def signaler_demande(self, guild, f, membre):
+        """Prévient le staff, sans montrer les réponses dans Discord."""
+        salon = guild.get_channel(f.get("alerte") or 0)
+        if not salon:
+            return
+        try:
+            await salon.send(view=page(
+                ui.TextDisplay(f"**Nouvelle demande : {f['titre']}**\nDe {membre.mention}"),
+                ui.ActionRow(ui.Button(label="Voir la demande",
+                                       url=f"{self.site.url}/formulaires?serveur={guild.id}"))))
+        except discord.HTTPException as e:
+            print(f"Staff non prévenu sur {guild.name} : {e}")
+
+    async def annoncer_decision(self, guild, demande):
+        """Envoie la réponse en message privé. Renvoie False si la personne les a fermés."""
+        membre = guild.get_member(demande["auteur"])
+        if not membre:
+            return False
+        oui = demande["statut"] == "acceptee"
+        texte = (f"## Demande {'acceptée' if oui else 'refusée'}\n"
+                 f"{demande['titre']}, sur {guild.name}")
+        if demande.get("motif"):
+            texte += f"\n\n{demande['motif']}"
+        try:
+            await membre.send(view=page(ui.TextDisplay(texte)))
+            return True
+        except discord.HTTPException:
+            return False
+
     async def planches(self, guild):
         liste = equipes_de(guild)
         uniques = list({m.id: m for e in liste for m in e.membres}.values())

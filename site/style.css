@@ -68,7 +68,7 @@ main { overflow-y: auto; padding: 20px 24px 96px; }
 .aide { color: var(--second); margin-bottom: 20px; max-width: 64ch; }
 #bandeau { margin-bottom: 20px; color: var(--second); }
 /* Serveur d'un autre : le propriétaire du bot regarde sans pouvoir modifier. */
-.lecture :is(#cote, #annuler, #insignes, #nouvelle, .aide, .envoi, .annonces, .actions, .ajout, .poignee, .puce .x) { display: none; }
+.lecture :is(#cote, #formulaires, #annuler, #insignes, #nouvelle, .aide, .envoi, .annonces, .actions, .ajout, .poignee, .puce .x) { display: none; }
 .lecture main { grid-column: 1 / 3; }
 .lecture .equipe { grid-template-columns: 88px minmax(0, 1fr); padding-left: 8px; }
 .lecture .galon, .lecture .nom, .lecture #titre-image { pointer-events: none; }
@@ -198,6 +198,9 @@ h3 { font-size: 15px; color: var(--second); margin: 24px 0 12px; }
 @media (max-width: 860px) {
   .editeur { grid-template-columns: minmax(0, 1fr); }
   aside, #etat, #inviter, #insignes, #sortir, .aide { display: none; }
+  .editeur { grid-template-rows: auto minmax(0, 1fr); }
+  .editeur header { flex-wrap: wrap; padding: 10px 12px; }
+  .editeur .fin { width: 100%; margin: 0; } .editeur .fin > * { flex: 1; }
   main { padding: 16px 12px 96px; }
   .equipe { margin-left: calc(var(--p) * 16px); grid-template-columns: 24px 64px minmax(0, 1fr); }
   .equipe[data-lie]::before { left: -9px; width: 8px; }

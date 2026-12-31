@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formulaires</title>
+<link rel="icon" href="/s/logo.png">
+<link rel="stylesheet" href="/s/style.css">
+<link rel="stylesheet" href="/s/pages.css">
+</head>
+<body class="guichet">
+<header>
+  <img id="icone" src="/s/logo.png" alt="">
+  <select id="serveur" aria-label="Serveur"></select>
+  <span id="etat" role="status"></span>
+  <div class="fin"><a class="btn" id="equipes" href="/">Équipes</a></div>
+</header>
+<nav class="segments" aria-label="Vue">
+  <button id="v-demandes" aria-pressed="true">Demandes</button>
+  <button id="v-formulaires" aria-pressed="false">Formulaires</button>
+</nav>
+<div class="vue" id="vue">
+  <section class="volet" id="volet"></section>
+  <main id="detail"></main>
+</div>
+<script src="/s/commun.js"></script>
+<script src="/s/formulaires.js"></script>
+</body>
+</html>
