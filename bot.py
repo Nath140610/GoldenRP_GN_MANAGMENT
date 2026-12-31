@@ -28,6 +28,7 @@ from site_web import Site
 DOSSIER = Path(__file__).parent
 FICHIER_ENV = DOSSIER / ".env"
 PORTAIL = "https://discord.com/developers/applications"
+DELAI_ANNONCE = 60  # le temps de corriger une erreur avant l'annonce
 MUET = discord.AllowedMentions.none()
 
 
@@ -163,6 +164,7 @@ class Bot(discord.Client):
         self.tree.add_command(hierarchie)
         self.avatars = {}
         self.attente = {}
+        self.annonces = {}
         self.verrous = {}
         self.limite = asyncio.Semaphore(8)
         self.base = base
@@ -188,6 +190,7 @@ class Bot(discord.Client):
         print(f"Pour organiser les équipes : {self.site.adresse}", flush=True)
         for g in self.guilds:
             self.programmer(g)
+            self.surveiller(g)  # une annonce restée en attente avant un redémarrage
         if not self.pret and not self.site.en_ligne:  # pas à chaque reconnexion
             await self.ouvrir_site()
         self.pret = True
@@ -258,6 +261,62 @@ class Bot(discord.Client):
                     await ancien_salon.get_partial_message(ancien).delete()
                 except discord.HTTPException:
                     pass  # déjà supprimé
+
+    # Annonces de promotion : une fois les changements terminés, on compare les équipes
+    # à la dernière photo enregistrée. Un déplacement annulé à temps n'annonce donc rien.
+
+    def surveiller(self, guild):
+        ancienne = self.annonces.pop(guild.id, None)
+        if ancienne:
+            ancienne.cancel()
+        if self.base.conf(guild.id).get("annonces"):
+            self.annonces[guild.id] = asyncio.create_task(self.annoncer_plus_tard(guild))
+
+    async def annoncer_plus_tard(self, guild):
+        await asyncio.sleep(DELAI_ANNONCE)
+        self.annonces.pop(guild.id, None)
+        try:
+            async with self.verrous.setdefault(("annonces", guild.id), asyncio.Lock()):
+                await self.annoncer(guild)
+        except discord.HTTPException as e:
+            print(f"Promotions non annoncées sur {guild.name} : {e}")
+
+    async def annoncer(self, guild):
+        c = self.base.conf(guild.id)
+        if not c.get("annonces"):
+            return
+        liste = c.get("equipes", [])
+        avant, photo = c.get("vus", {}), equipes.photo(liste)
+        if photo == avant:
+            return
+        promus = [(guild.get_member(int(m)), a, n) for m, a, n in equipes.promotions(avant, liste)]
+        promus = [p for p in promus if p[0]]
+        salon = guild.get_channel(c["annonces"])
+        if promus and salon:
+            try:
+                await self.envoyer_promotions(guild, salon, promus, c.get("persos", []))
+            except (discord.Forbidden, discord.NotFound) as e:
+                print(f"Salon des promotions inaccessible sur {guild.name} : {e}")
+        c["vus"] = photo
+        await self.base.sauver(guild.id)
+
+    async def envoyer_promotions(self, guild, salon, promus, persos):
+        montres = promus[:8 * rendu.PROMUS_PAR_IMAGE]
+        avatars = await asyncio.gather(*(self.image(m.display_avatar) for m, _, _ in montres))
+        cartes = [rendu.Promu(m.display_name, a["nom"], n["nom"],
+                              insignes.trouver(n["insigne"], n["nom"], persos), image)
+                  for (m, a, n), image in zip(montres, avatars)]
+        icone, fichiers, galeries = await self.image(guild.icon), [], []
+        for i in range(0, len(cartes), rendu.PROMUS_PAR_IMAGE):
+            groupe = cartes[i:i + rendu.PROMUS_PAR_IMAGE]
+            nom = f"promotion-{len(fichiers) + 1}.png"
+            fichiers.append(discord.File(
+                await asyncio.to_thread(rendu.promotion, groupe, icone, guild.name), nom))
+            galeries.append(ui.MediaGallery(discord.MediaGalleryItem(
+                f"attachment://{nom}", description=", ".join(
+                    f"{p.nom} passe {p.nouveau}" for p in groupe)[:256])))
+        texte = "Félicitations à " + mentions([m for m, _, _ in promus], 3000)
+        await salon.send(view=page(*galeries, ui.TextDisplay(texte)), files=fichiers)
 
     async def planches(self, guild):
         liste = equipes_de(guild)

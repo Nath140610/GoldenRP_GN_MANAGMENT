@@ -283,6 +283,47 @@ def organigramme(equipes, icone=None, nom_serveur="", total=0, titre=""):
     return planches
 
 
+# ---------------------------------------------------------------- promotions
+
+@dataclass
+class Promu:
+    nom: str
+    ancien: str
+    nouveau: str
+    insigne: dict
+    avatar: bytes | None = None
+
+
+PROMUS_PAR_IMAGE = 5
+
+
+def promotion(promus, icone=None, nom_serveur=""):
+    """Une image annonçant de un à cinq promus."""
+    entete, rang = 208, 252
+    h = entete + rang * len(promus)
+    img = Image.new("RGB", (L * E, h * E), FEUILLE)
+    tissu(img, 0, 0, L, entete)
+    tissu(img, 0, entete, BANDE, h)
+    bandes(img, 898, 0, entete)
+    ecusson(img, icone, BANDE / 2 + 6, entete / 2, 132)
+    d = ImageDraw.Draw(img)
+    ecrire(d, (X_NOM, 88), "Promotions" if len(promus) > 1 else "Promotion", 70, FEUILLE)
+    ecrire(d, (X_NOM, 146), tronque(propre(nom_serveur), 34, 640, False), 34, CLAIR, gras=False)
+    cote, x = 180, X_NOM + 180 + 36
+    place = L - MARGE - x
+    for i, p in enumerate(promus):
+        y = entete + i * rang
+        if i:
+            d.rectangle((X_NOM * E, y * E, (L - MARGE) * E, y * E + 2), fill=FILET)
+        patch(img, p.insigne, BANDE / 2, y + rang / 2, 138)
+        portrait(img, p.avatar, p.nom, X_NOM, y + (rang - cote) / 2, cote)
+        ecrire(d, (x, y + 72), tronque(propre(p.nom), 58, place), 58, ENCRE)
+        ecrire(d, (x, y + 132), tronque(propre(p.nouveau), 42, place), 42, BLEU)
+        ecrire(d, (x, y + 184), tronque(f"Auparavant {propre(p.ancien)}", 31, place, False), 31,
+               SECOND, gras=False)
+    return exporter(img, L, h)
+
+
 # ---------------------------------------------------------------- fiche
 
 def carte(nom, equipe, modele, superieur, matricule, arrivee, avatar=None, unite="", icone=None):

@@ -483,6 +483,23 @@ $('publier').onclick = async () => {
   } catch (e) { dire(e.message, true); }
   $('publier').disabled = false; boutonPublier();
 };
+async function reglerPromos() {
+  const serveur = g, voulu = $('promos').checked ? $('salon-promos').value : null;
+  $('promos').disabled = $('salon-promos').disabled = true;
+  try {
+    if (minuteur) envoyer(); // les changements déjà faits comptent comme point de départ
+    await envoi;
+    serveur.annonces = (await api(`serveurs/${serveur.id}/annonces`, 'PUT', { salon: voulu })).annonces;
+    dire(serveur.annonces ? 'Annonces de promotion activées' : 'Annonces de promotion coupées');
+  } catch (e) { dire(e.message, true); }
+  $('promos').disabled = $('salon-promos').disabled = false;
+  if (serveur === g) afficherPromos();
+}
+function afficherPromos() {
+  $('promos').checked = !!g.annonces; $('promos-detail').hidden = !g.annonces;
+  $('salon-promos').value = g.annonces || g.salon || g.salons[0]?.id || '';
+}
+$('promos').onchange = $('salon-promos').onchange = reglerPromos;
 function choisirServeur(id) {
   g = etat.serveurs.find(s => s.id === id); g.index = {}; passe = [];
   document.body.classList.toggle('lecture', g.lecture);
@@ -496,6 +513,8 @@ function choisirServeur(id) {
   $('titre-image').value = g.titre; $('titre-image').placeholder = g.nom;
   $('salon').replaceChildren(...g.salons.map(s => el('option', { value: s.id, textContent: '# ' + s.nom })));
   if (g.salon) $('salon').value = g.salon;
+  $('salon-promos').replaceChildren(...[...$('salon').children].map(o => o.cloneNode(true)));
+  afficherPromos();
   $('planches').replaceChildren();
   boutonPublier(); dessiner(); rafraichirApercu();
   dire(g.lecture ? (g.salon ? 'Publié dans Discord' : 'Pas encore publié') : g.salon ? 'À jour' : '');

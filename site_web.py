@@ -43,7 +43,7 @@ def en_base64(octets):
 
 
 class Site:
-    """`moteur` est le bot : guilds, get_guild, base, programmer, publier, planches."""
+    """`moteur` est le bot : guilds, get_guild, base, programmer, surveiller, publier, planches."""
 
     def __init__(self, moteur):
         self.moteur = moteur
@@ -73,6 +73,7 @@ class Site:
             web.post("/api/insigne", self.essai_insigne),
             web.put("/api/serveurs/{id}", self.enregistrer),
             web.put("/api/serveurs/{id}/insignes", self.enregistrer_persos),
+            web.put("/api/serveurs/{id}/annonces", self.enregistrer_annonces),
             web.post("/api/serveurs/{id}/publier", self.publier),
             web.get("/api/serveurs/{id}/apercu", self.apercu),
         ])
@@ -275,6 +276,7 @@ class Site:
                 "icone": g.icon.replace(size=128, static_format="png").url if g.icon else None,
                 "titre": c.get("titre", ""),
                 "salon": str(c["salon"]) if c.get("message") else None,
+                "annonces": str(c["annonces"]) if g.get_channel(c.get("annonces") or 0) else None,
                 "salons": [{"id": str(s.id), "nom": s.name} for s in g.text_channels
                            if not lecture and s.permissions_for(g.me).send_messages
                            and s.permissions_for(g.me).attach_files],
@@ -310,6 +312,7 @@ class Site:
         self.signe(c, requete["uid"])
         await self.moteur.base.sauver(guild.id)
         self.moteur.programmer(guild)
+        self.moteur.surveiller(guild)
         return web.json_response({"codes": self.codes(c)})
 
     async def enregistrer_persos(self, requete):
@@ -323,6 +326,33 @@ class Site:
         return web.json_response({"persos": await asyncio.to_thread(self.persos, c),
                                   "codes": self.codes(c)})
 
+    async def enregistrer_annonces(self, requete):
+        """Active les annonces de promotion dans un salon, ou les coupe si `salon` est vide."""
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        c, choix = self.moteur.base.conf(guild.id), str(corps.get("salon") or "")
+        if choix:
+            salon = self.salon(guild, choix)
+            droits = salon.permissions_for(guild.me)
+            if not (droits.view_channel and droits.send_messages and droits.attach_files):
+                raise ValueError("Le bot n'a pas le droit d'écrire dans ce salon")
+            if not c.get("annonces"):  # on part des équipes actuelles, sans annoncer le passé
+                c["vus"] = equipes.photo(c.get("equipes", []))
+            c["annonces"] = salon.id
+        else:
+            c.pop("annonces", None)
+            c.pop("vus", None)
+        self.signe(c, requete["uid"])
+        await self.moteur.base.sauver(guild.id)
+        self.moteur.surveiller(guild)
+        return web.json_response({"annonces": choix or None})
+
+    @staticmethod
+    def salon(guild, ident):
+        salon = guild.get_channel(int(ident)) if ident.isdigit() else None
+        if not isinstance(salon, discord.TextChannel):
+            raise ValueError("Choisis un salon")
+        return salon
+
     async def essai_insigne(self, requete):
         corps = await self.corps(requete)
 
@@ -334,10 +364,7 @@ class Site:
 
     async def publier(self, requete):
         guild, corps = self.serveur(requete), await self.corps(requete)
-        salon = str(corps.get("salon") or "")
-        salon = guild.get_channel(int(salon)) if salon.isdigit() else None
-        if not isinstance(salon, discord.TextChannel):
-            raise ValueError("Choisis un salon")
+        salon = self.salon(guild, str(corps.get("salon") or ""))
         if not self.moteur.base.conf(guild.id).get("equipes"):
             raise ValueError("Crée d'abord une équipe")
         try:

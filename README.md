@@ -63,6 +63,12 @@ Double-clique sur `Lancer.bat`. Le token est demandé la première fois et gard�
 jamais envoyé sur GitHub. Le site s'ouvre dans le navigateur, et sans `DATABASE_URL` les données vont
 dans `donnees.json`.
 
+## Annonces de promotion
+
+Sur le site, coche **Annoncer les promotions** et choisis un salon. Quand un membre passe dans une équipe
+plus haute, le bot poste une image une minute après le dernier changement. Une arrivée, une rétrogradation
+ou un passage au même niveau n'est pas annoncé.
+
 ## Commandes Discord
 
 - `/hierarchie configurer` : ouvre le site

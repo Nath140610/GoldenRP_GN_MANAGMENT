@@ -21,6 +21,37 @@ def ranger(liste):
     return res
 
 
+def photo(liste):
+    """Qui est dans quelle équipe, pour comparer plus tard."""
+    return {e["id"]: list(e["membres"]) for e in liste}
+
+
+def promotions(avant, liste):
+    """Membres montés en grade depuis la photo `avant` : [(membre, ancienne équipe, nouvelle)].
+
+    Monter, c'est rejoindre une équipe plus haute dans l'arbre. Si rien n'est emboîté, c'est
+    l'ordre de la liste qui compte. Déplacer ou renommer une équipe ne promeut personne."""
+    rangees = ranger(liste)
+    plat = all(p == 0 for _, p in rangees)
+    rang = {e["id"]: (i if plat else p) for i, (e, p) in enumerate(rangees)}
+    index = {e["id"]: e for e, _ in rangees}
+    anciennes, actuelles = {}, {}
+    for ident, membres in avant.items():
+        for m in membres if ident in rang else ():
+            anciennes.setdefault(m, []).append(ident)
+    for e, _ in rangees:
+        for m in e["membres"]:
+            actuelles.setdefault(m, []).append(e["id"])
+    res = []
+    for m, siennes in actuelles.items():
+        if m not in anciennes:
+            continue  # première équipe : une arrivée, pas une promotion
+        haut, avant_haut = min(siennes, key=rang.get), min(anciennes[m], key=rang.get)
+        if haut not in anciennes[m] and rang[haut] < rang[avant_haut]:
+            res.append((m, index[avant_haut], index[haut]))
+    return sorted(res, key=lambda r: rang[r[2]["id"]])
+
+
 def valider(brut):
     """Vérifie les équipes envoyées par le site. Lève ValueError avec un message lisible."""
     if not isinstance(brut, list):
