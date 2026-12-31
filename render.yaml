@@ -1,0 +1,21 @@
+# Render lit ce fichier : New > Blueprint, puis choisir ce dépôt.
+services:
+  - type: web
+    name: goldenrp-gn
+    runtime: python
+    plan: free          # s'endort après 15 min sans visite ; « starter » reste allumé
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /sante
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: DISCORD_TOKEN
+        sync: false     # demandé par Render, jamais écrit ici
+      - key: DISCORD_CLIENT_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false

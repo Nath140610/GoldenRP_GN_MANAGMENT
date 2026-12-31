@@ -1,0 +1,514 @@
+"""Bot Discord : effectifs façon gendarmerie, organisés sur un site en glisser-déposer.
+
+    python bot.py            lance le bot et le site (demande le token la première fois)
+    python bot.py --token    redemande le token
+    python bot.py --apercu   dessine un exemple sans se connecter à Discord
+
+En ligne, tout se règle par variables d'environnement : voir README.md.
+"""
+import asyncio
+import json
+import os
+import signal
+import sys
+import urllib.error
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+import discord
+from discord import app_commands, ui
+
+import equipes
+import insignes
+import rendu
+from base import Base
+from site_web import Site
+
+DOSSIER = Path(__file__).parent
+FICHIER_ENV = DOSSIER / ".env"
+PORTAIL = "https://discord.com/developers/applications"
+MUET = discord.AllowedMentions.none()
+
+
+# ---------------------------------------------------------------- premier lancement
+
+def saisir_token():
+    """Saisie masquée par des étoiles, pour voir que le collage a marché."""
+    print("Colle le token du bot (Ctrl+V ou clic droit), puis Entrée :")
+    if os.name != "nt" or not sys.stdin.isatty():
+        import getpass
+        return getpass.getpass("> ").strip()
+    import msvcrt
+    print("> ", end="", flush=True)
+    saisie = ""
+    while True:
+        c = msvcrt.getwch()
+        if c in "\r\n":
+            print()
+            return saisie.strip()
+        if c == "\x03":
+            raise KeyboardInterrupt
+        if c in "\x00\xe0":
+            msvcrt.getwch()  # flèches et touches de fonction
+        elif c == "\b":
+            if saisie:
+                saisie = saisie[:-1]
+                print("\b \b", end="", flush=True)
+        elif c == "\x16":
+            print("\nCtrl+V ne marche pas dans cette fenêtre, utilise le clic droit.\n> "
+                  + "*" * len(saisie), end="", flush=True)
+        elif c.isprintable():
+            saisie += c
+            print("*", end="", flush=True)
+
+
+def application(token):
+    """Renvoie la fiche de l'application, ou None si Discord refuse le token."""
+    requete = urllib.request.Request(
+        "https://discord.com/api/v10/applications/@me",
+        headers={"Authorization": f"Bot {token}",
+                 "User-Agent": "DiscordBot (https://discord.com, 1.0)"})
+    try:
+        with urllib.request.urlopen(requete, timeout=15) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return None
+        raise
+    except UnicodeError:
+        return None
+
+
+def lire_token():
+    if FICHIER_ENV.exists():
+        for ligne in FICHIER_ENV.read_text(encoding="utf-8").splitlines():
+            if ligne.startswith("DISCORD_TOKEN="):
+                return ligne.partition("=")[2].strip()
+    return ""
+
+
+def preparer():
+    """Obtient un token valide et vérifie l'accès à la liste des membres."""
+    if os.environ.get("DISCORD_TOKEN"):
+        return os.environ["DISCORD_TOKEN"].strip()
+    if not sys.stdin.isatty() and not lire_token():
+        sys.exit("DISCORD_TOKEN n'est pas défini.")
+    token = "" if "--token" in sys.argv else lire_token()
+    if not token:
+        print("\nPremier lancement : il me faut le token du bot.")
+        print(f"  1. Ouvre {PORTAIL}")
+        print("  2. Choisis ton application, puis l'onglet « Bot »")
+        print("  3. Clique sur « Reset Token » et copie-le\n")
+    while True:
+        token = token or saisir_token()
+        app = application(token) if token else None
+        if app:
+            break
+        print("Discord refuse ce token. Vérifie que tu l'as copié en entier.\n")
+        token = ""
+    FICHIER_ENV.write_text(f"DISCORD_TOKEN={token}\n", encoding="utf-8")
+
+    # Bits 14 et 15 : accès aux membres (complet, ou limité pour les petits bots).
+    while not app.get("flags", 0) & (1 << 14 | 1 << 15):
+        print("\nIl manque une autorisation : « Server Members Intent ».")
+        print(f"Active-la et enregistre ici : {PORTAIL}/{app['id']}/bot")
+        input("Appuie sur Entrée quand c'est fait. ")
+        app = application(token) or app
+    return token
+
+
+# ---------------------------------------------------------------- équipes
+
+class Equipe:
+    """Une équipe enregistrée, avec ses membres encore présents sur le serveur."""
+
+    def __init__(self, guild, brut, profondeur, persos):
+        self.id, self.nom, self.parent_id = brut["id"], brut["nom"], brut["parent"]
+        self.insigne = insignes.trouver(brut["insigne"], brut["nom"], persos)
+        self.profondeur = profondeur
+        self.membres = [m for m in (guild.get_member(int(i)) for i in brut["membres"]) if m]
+        self.parent = None
+
+
+def equipes_de(guild):
+    c = client.base.conf(guild.id)
+    liste = [Equipe(guild, e, p, c.get("persos", []))
+             for e, p in equipes.ranger(c.get("equipes", []))]
+    index = {e.id: e for e in liste}
+    for e in liste:
+        e.parent = index.get(e.parent_id)
+    return liste
+
+
+def suivis(guild):
+    return {int(m) for e in client.base.conf(guild.id).get("equipes", []) for m in e["membres"]}
+
+
+def pluriel(n, mot):
+    return f"{n} {mot}{'s' if n > 1 else ''}"
+
+
+# ---------------------------------------------------------------- bot
+
+class Bot(discord.Client):
+    def __init__(self, base):
+        intents = discord.Intents.none()
+        intents.guilds = True
+        intents.members = True
+        super().__init__(intents=intents, allowed_mentions=MUET)
+        self.tree = app_commands.CommandTree(self)
+        self.tree.add_command(hierarchie)
+        self.avatars = {}
+        self.attente = {}
+        self.verrous = {}
+        self.limite = asyncio.Semaphore(8)
+        self.base = base
+        self.site = None  # posé par principal()
+        self.pret = False
+
+    @property
+    def invitation(self):
+        return discord.utils.oauth_url(
+            self.application_id, scopes=("bot", "applications.commands"),
+            permissions=discord.Permissions(view_channel=True, send_messages=True,
+                                            attach_files=True, read_message_history=True))
+
+    async def setup_hook(self):
+        await self.tree.sync()
+
+    async def ouvrir_site(self):
+        await asyncio.to_thread(webbrowser.open, self.site.adresse)
+
+    async def on_ready(self):
+        print(f"Connecté : {self.user} sur {pluriel(len(self.guilds), 'serveur')}.")
+        print(f"Pour l'inviter : {self.invitation}")
+        print(f"Pour organiser les équipes : {self.site.adresse}", flush=True)
+        for g in self.guilds:
+            self.programmer(g)
+        if not self.pret and not self.site.en_ligne:  # pas à chaque reconnexion
+            await self.ouvrir_site()
+        self.pret = True
+
+    async def image(self, asset):
+        """Télécharge un avatar ; l'URL change avec l'image, donc le cache reste juste."""
+        if asset is None:
+            return None
+        url = asset.replace(size=256, static_format="png", format="png").url
+        if url not in self.avatars:
+            try:
+                async with self.limite:
+                    self.avatars[url] = await self.http.get_from_cdn(url)
+            except (discord.HTTPException, OSError):
+                return None
+            if len(self.avatars) > 500:
+                self.avatars.pop(next(iter(self.avatars)))
+        return self.avatars.get(url)
+
+    # Mise à jour automatique du panneau, regroupée sur 5 secondes.
+
+    def programmer(self, guild):
+        if not self.base.conf(guild.id).get("message"):
+            return
+        ancienne = self.attente.get(guild.id)
+        if ancienne:
+            ancienne.cancel()
+        self.attente[guild.id] = asyncio.create_task(self.plus_tard(guild))
+
+    async def plus_tard(self, guild):
+        await asyncio.sleep(5)
+        # La suite n'est plus annulable : un nouveau changement relancera une tâche.
+        self.attente.pop(guild.id, None)
+        try:
+            await self.rafraichir(guild)
+        except discord.HTTPException as e:
+            print(f"Panneau non mis à jour sur {guild.name} : {e}")
+
+    async def rafraichir(self, guild):
+        async with self.verrous.setdefault(guild.id, asyncio.Lock()):
+            c = self.base.conf(guild.id)
+            salon = guild.get_channel(c.get("salon") or 0)
+            if not salon or not c.get("message") or not c.get("equipes"):
+                return
+            vue, fichiers = await construire(guild)
+            try:
+                await salon.get_partial_message(c["message"]).edit(
+                    view=vue, attachments=fichiers)
+            except discord.NotFound:
+                c.pop("message", None)  # panneau supprimé à la main
+                await self.base.sauver(guild.id)
+
+    async def publier(self, guild, salon):
+        """Met à jour le panneau du salon, ou le déplace s'il était ailleurs."""
+        c = self.base.conf(guild.id)
+        if c.get("message") and c.get("salon") == salon.id:
+            await self.rafraichir(guild)
+            if c.get("message"):
+                return
+        async with self.verrous.setdefault(guild.id, asyncio.Lock()):
+            vue, fichiers = await construire(guild)
+            message = await salon.send(view=vue, files=fichiers)
+            ancien, ancien_salon = c.get("message"), guild.get_channel(c.get("salon") or 0)
+            c["salon"], c["message"] = salon.id, message.id
+            await self.base.sauver(guild.id)
+            if ancien and ancien_salon:
+                try:
+                    await ancien_salon.get_partial_message(ancien).delete()
+                except discord.HTTPException:
+                    pass  # déjà supprimé
+
+    async def planches(self, guild):
+        liste = equipes_de(guild)
+        uniques = list({m.id: m for e in liste for m in e.membres}.values())
+        images = await asyncio.gather(*(self.image(m.display_avatar) for m in uniques))
+        avatars = {m.id: i for m, i in zip(uniques, images)}
+        place = {e.id: i for i, e in enumerate(liste)}
+        dessin = [rendu.Equipe(e.nom, [rendu.Membre(m.display_name, avatars[m.id])
+                                       for m in e.membres],
+                               e.insigne, e.profondeur, place.get(e.parent_id)) for e in liste]
+        return await asyncio.to_thread(rendu.organigramme, dessin, await self.image(guild.icon),
+                                       guild.name, len(uniques),
+                                       self.base.conf(guild.id).get("titre", ""))
+
+    async def on_member_update(self, avant, apres):
+        if apres.id in suivis(apres.guild) and (
+                avant.display_name != apres.display_name
+                or avant.display_avatar != apres.display_avatar):
+            self.programmer(apres.guild)
+
+    async def on_user_update(self, avant, apres):
+        for guild in apres.mutual_guilds:
+            if apres.id in suivis(guild):
+                self.programmer(guild)
+
+    async def on_member_remove(self, membre):
+        if membre.id in suivis(membre.guild):
+            self.programmer(membre.guild)
+
+    # Les boutons sont reconnus par leur identifiant : ils survivent aux redémarrages.
+
+    async def on_interaction(self, inter):
+        if inter.type is not discord.InteractionType.component or not inter.guild:
+            return
+        action = (inter.data or {}).get("custom_id", "")
+        valeurs = (inter.data or {}).get("values", [])
+        if action == "gn:equipe":
+            await inter.response.send_message(view=vue_equipe(inter.guild), ephemeral=True)
+        elif action == "gn:moi":
+            await envoyer_fiche(inter, inter.user)
+        elif action == "gn:pole" and valeurs:
+            await inter.response.send_message(view=vue_une(inter.guild, valeurs[0]), ephemeral=True)
+        elif action == "gn:fiche" and valeurs:
+            membre = inter.guild.get_member(int(valeurs[0]))
+            if membre:
+                await envoyer_fiche(inter, membre)
+            else:
+                await inter.response.send_message("Cette personne n'est plus sur le serveur.",
+                                                  ephemeral=True)
+
+
+# ---------------------------------------------------------------- messages
+
+def page(*elements):
+    vue = ui.LayoutView(timeout=None)
+    vue.add_item(ui.Container(*elements))
+    return vue
+
+
+def mentions(membres, limite):
+    """Liste de mentions qui ne dépasse jamais la limite de texte."""
+    texte = ""
+    for i, m in enumerate(membres):
+        ajout = (", " if texte else "") + m.mention
+        if len(texte) + len(ajout) > limite:
+            return f"{texte} et {len(membres) - i} de plus"
+        texte += ajout
+    return texte or "*Vacant*"
+
+
+async def construire(guild):
+    liste = equipes_de(guild)
+    planches = await client.planches(guild)
+    fichiers = [discord.File(p, f"effectifs-{i}.png") for i, p in enumerate(planches, 1)]
+    # Une galerie par planche : chaque image prend toute la largeur du message.
+    galeries = [ui.MediaGallery(discord.MediaGalleryItem(
+        f"attachment://{f.filename}",
+        description=f"Effectifs de {guild.name}, planche {i} sur {len(fichiers)}"[:256]))
+        for i, f in enumerate(fichiers, 1)]
+    choix = ui.Select(custom_id="gn:pole", placeholder="Voir une équipe", options=[
+        discord.SelectOption(label=e.nom[:100], value=e.id,
+                             description=pluriel(len(e.membres), "membre") if e.membres else "Vacant")
+        for e in liste])
+    vue = page(
+        *galeries,
+        ui.Separator(visible=False),
+        ui.ActionRow(
+            ui.Button(label="Tous les membres", custom_id="gn:equipe",
+                      style=discord.ButtonStyle.primary),
+            ui.Button(label="Ma fiche", custom_id="gn:moi")),
+        ui.ActionRow(choix),
+        ui.ActionRow(ui.UserSelect(custom_id="gn:fiche", placeholder="Voir la fiche d'un membre")),
+    )
+    return vue, fichiers
+
+
+def vue_equipe(guild):
+    liste = equipes_de(guild)
+    if not liste:
+        return page(ui.TextDisplay("Aucune équipe pour le moment."))
+    # Discord limite un message à 4000 caractères au total.
+    place = max(3700 // len(liste) - 90, 45)
+    texte = "\n\n".join(f"**{e.nom}**\n{mentions(e.membres, place)}" for e in liste)
+    return page(ui.TextDisplay("## Tous les membres\n" + texte[:3900]))
+
+
+def vue_une(guild, ident):
+    liste = equipes_de(guild)
+    e = next((e for e in liste if e.id == ident), None)
+    if not e:
+        return page(ui.TextDisplay("Cette équipe n'existe plus."))
+    details = [pluriel(len(e.membres), "membre")]
+    if e.parent:
+        details.append(f"Sous les ordres de **{e.parent.nom}**")
+    dessous = [x.nom for x in liste if x.parent is e]
+    if dessous:
+        details.append("Dirige " + ", ".join(f"**{n}**" for n in dessous)[:900])
+    return page(ui.TextDisplay(f"## {e.nom}\n" + "\n".join(details)),
+                ui.Separator(), ui.TextDisplay(mentions(e.membres, 2500)))
+
+
+async def envoyer_fiche(inter, membre):
+    await inter.response.defer(ephemeral=True, thinking=True)
+    siennes = [e for e in equipes_de(inter.guild) if membre in e.membres]
+    equipe = siennes[0] if siennes else None
+    chef = equipe.parent if equipe else None
+    arrivee = membre.joined_at.strftime("%d/%m/%Y") if membre.joined_at else "Inconnue"
+    png = await asyncio.to_thread(
+        rendu.carte, membre.display_name, equipe.nom if equipe else "Sans équipe",
+        equipe.insigne if equipe else None, rendu.propre(chef.nom) if chef else "Personne",
+        str(membre.id)[-6:], arrivee, await client.image(membre.display_avatar),
+        inter.guild.name, await client.image(inter.guild.icon))
+    texte = [membre.mention]
+    if chef and chef.membres:
+        texte.append(f"Supérieur direct : {mentions(chef.membres, 800)}")
+    if len(siennes) > 1:
+        texte.append("Aussi dans : " + ", ".join(e.nom for e in siennes[1:]))
+    await inter.followup.send(
+        view=page(ui.MediaGallery(discord.MediaGalleryItem("attachment://carte.png")),
+                  ui.TextDisplay("\n".join(texte))),
+        file=discord.File(png, "carte.png"), ephemeral=True)
+
+
+# ---------------------------------------------------------------- commandes
+
+hierarchie = app_commands.Group(
+    name="hierarchie", description="Organigramme du serveur", guild_only=True,
+    default_permissions=discord.Permissions(manage_guild=True))
+
+
+@hierarchie.command(name="configurer", description="Ouvrir le site pour organiser les équipes")
+async def configurer(inter: discord.Interaction):
+    if client.site.en_ligne:
+        vue = ui.View()
+        vue.add_item(ui.Button(label="Ouvrir le site", url=client.site.adresse))
+        await inter.response.send_message("Connecte-toi avec Discord pour organiser les équipes.",
+                                          view=vue, ephemeral=True)
+        return
+    # Le site tourne sur le PC du bot : seul son propriétaire peut l'ouvrir.
+    app = client.application
+    proprios = {m.id for m in app.team.members} if app.team else {app.owner.id}
+    if inter.user.id not in proprios:
+        await inter.response.send_message(
+            "Le site s'ouvre sur le PC qui fait tourner le bot : demande à son propriétaire.",
+            ephemeral=True)
+        return
+    await inter.response.send_message(
+        f"Le site s'ouvre sur le PC du bot. Sinon, copie ce lien dessus :\n<{client.site.adresse}>",
+        ephemeral=True)
+    await client.ouvrir_site()
+
+
+@hierarchie.command(name="publier", description="Publier les effectifs dans ce salon")
+async def publier(inter: discord.Interaction):
+    if not client.base.conf(inter.guild.id).get("equipes"):
+        await inter.response.send_message("Crée d'abord une équipe avec `/hierarchie configurer`.",
+                                          ephemeral=True)
+        return
+    await inter.response.defer(ephemeral=True, thinking=True)
+    try:
+        await client.publier(inter.guild, inter.channel)
+    except discord.Forbidden:
+        await inter.followup.send("Je n'ai pas le droit d'écrire ou d'envoyer des images ici.")
+        return
+    await inter.followup.send("Effectifs publiés. Le message suit les changements du site.")
+
+
+# ---------------------------------------------------------------- démarrage
+
+def apercu():
+    noms = ["Alex Martin", "Sam Robert", "Lou Petit", "Noa Durand", "Eden Leroy", "Max Moreau",
+            "Charlie Simon", "Jo Laurent", "Ange Michel"]
+    schema = [("Général de gendarmerie", 1, 0, None), ("Colonel GIGN", 1, 1, 0),
+              ("Lieutenant GIGN", 2, 2, 1), ("Membre GIGN", 4, 3, 2),
+              ("Capitaine de brigade", 1, 1, 0), ("Gendarme", 9, 2, 4), ("Élève", 0, 2, 4)]
+    liste = [rendu.Equipe(n, [rendu.Membre(x) for x in noms[:k]], None, p, parent)
+             for n, k, p, parent in schema]
+    sortie = DOSSIER / "apercu"
+    sortie.mkdir(exist_ok=True)
+    for i, planche in enumerate(rendu.organigramme(liste, None, "Gendarmerie Golden RP", 14), 1):
+        (sortie / f"effectifs-{i}.png").write_bytes(planche.read())
+    (sortie / "carte.png").write_bytes(
+        rendu.carte("Alex Martin", "Colonel GIGN", insignes.trouver("barre5", ""), "Général de gendarmerie", "482913",
+                    "14/03/2026", unite="Gendarmerie Golden RP").read())
+    print(f"Aperçus créés dans {sortie}")
+
+
+async def principal(token):
+    """Lance le site puis le bot. Le site répond même si Discord tarde à accepter la connexion."""
+    boucle = asyncio.get_running_loop()
+    tache = asyncio.current_task()
+    if os.name != "nt":  # Render envoie SIGTERM avant d'arrêter le service
+        boucle.add_signal_handler(signal.SIGTERM, tache.cancel)
+    global client
+    base = Base()
+    await base.ouvrir()
+    client = Bot(base)
+    site = client.site = Site(client)
+    await site.demarrer()
+    attente = 30
+    try:
+        while True:
+            try:
+                await client.start(token)
+                return
+            except discord.HTTPException as e:
+                if isinstance(e, discord.LoginFailure) or e.status not in (429, 500, 502, 503, 504):
+                    raise
+                # Adresse partagée temporairement limitée par Discord : on patiente.
+                print(f"Discord indisponible ({e.status}), nouvel essai dans {attente} s", flush=True)
+                await client.close()
+                await asyncio.sleep(attente)
+                attente = min(attente * 2, 900)
+                # Un client fermé ne se rouvre pas : on en prend un neuf, le site continue.
+                client = site.moteur = Bot(base)
+                client.site = site
+    finally:
+        await client.close()
+        await site.arreter()
+        await base.fermer()
+
+
+if __name__ == "__main__":
+    if "--apercu" in sys.argv:
+        apercu()
+        sys.exit()
+    try:
+        asyncio.run(principal(preparer()))
+    except (KeyboardInterrupt, EOFError, asyncio.CancelledError):
+        print("\nArrêt.")
+    except urllib.error.URLError as e:
+        sys.exit(f"Impossible de joindre Discord : {e}")
+    except discord.LoginFailure:
+        sys.exit("Discord refuse ce token. Vérifie DISCORD_TOKEN, ou lance « bot.py --token ».")
+    except discord.PrivilegedIntentsRequired:
+        sys.exit(f"Active « Server Members Intent » dans l'onglet Bot : {PORTAIL}")

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Équipes</title>
+<link rel="icon" href="/s/logo.png">
+<link rel="stylesheet" href="/s/style.css">
+</head>
+<body class="editeur attente">
+<header>
+  <img id="icone" src="/s/logo.png" alt="">
+  <h1 id="titre">Équipes</h1>
+  <select id="serveur" aria-label="Serveur" hidden></select>
+  <span id="etat" role="status"></span>
+  <div class="fin">
+    <button class="btn doux" id="annuler" disabled>Annuler</button>
+    <button class="btn" id="insignes">Insignes</button>
+    <a class="btn" id="inviter" target="_blank" rel="noopener">Inviter le bot</a>
+    <button class="btn" id="voir">Aperçu</button>
+    <button class="btn doux" id="sortir" hidden>Se déconnecter</button>
+  </div>
+</header>
+
+<aside id="cote" aria-label="Membres">
+  <div class="tete">
+    <h2>Membres</h2>
+    <input class="champ" id="cherche" type="search" placeholder="Chercher un membre" aria-label="Chercher un membre">
+    <label class="coche"><input type="checkbox" id="libres"> <span>Sans équipe seulement</span></label>
+  </div>
+  <div id="membres"></div>
+</aside>
+
+<main id="zone">
+  <div class="barre"><h2>Équipes</h2><span id="compte"></span><button class="btn fort" id="nouvelle">Nouvelle équipe</button></div>
+  <p class="aide">Glisse un membre dans une équipe. Glisse une équipe au milieu d'une autre pour la placer dessous.</p>
+  <div id="equipes"></div>
+</main>
+
+<section id="discord" aria-label="Dans Discord">
+  <div class="barre"><h2>Dans Discord</h2><button class="btn" id="replier">Fermer</button></div>
+  <label class="etiquette" for="titre-image">Titre de l'image</label>
+  <input class="champ" id="titre-image" maxlength="60">
+  <div id="planches"></div>
+  <div class="envoi">
+    <select class="champ" id="salon" aria-label="Salon Discord"></select>
+    <button class="btn fort" id="publier">Publier</button>
+  </div>
+</section>
+
+<section id="rien">
+  <h2>Ajoute d'abord le bot à ton serveur</h2>
+  <p>Tu verras ici les serveurs où le bot est présent et que tu as le droit de gérer.</p>
+  <a class="btn fort" id="inviter2" target="_blank" rel="noopener">Inviter le bot</a>
+</section>
+
+<div id="legende" hidden></div>
+
+<dialog id="d-galon" class="large">
+  <div class="haut"><h2 id="t-galon"></h2><input class="champ" id="c-galon" type="search" placeholder="Chercher un insigne" aria-label="Chercher un insigne"><button class="btn" data-ferme>Fermer</button></div>
+  <div id="rayons"></div>
+</dialog>
+
+<dialog id="d-atelier" class="large">
+  <form id="f-atelier">
+    <div class="haut"><h2 id="t-atelier"></h2><button class="btn" type="button" data-ferme>Fermer</button></div>
+    <div class="atelier">
+      <div class="etabli">
+        <img id="a-grand" alt="Aperçu de l'insigne">
+        <div class="taille"><img id="a-petit" alt=""><span>Taille dans la liste</span></div>
+      </div>
+      <div class="reglages">
+        <div><label class="etiquette" for="a-nom">Nom</label><input class="champ" id="a-nom" maxlength="40" placeholder="PSIG Rennes"></div>
+        <div><span class="etiquette">Forme</span><div class="segments" id="a-forme"></div></div>
+        <div class="deux">
+          <div><span class="etiquette">Fond</span><div class="couleurs" id="a-fond"></div></div>
+          <div class="sans-image"><span class="etiquette">Broderie</span><div class="couleurs" id="a-fil"></div></div>
+        </div>
+        <div class="sans-image"><span class="etiquette">Emblème</span><div class="emblemes" id="a-embleme"></div></div>
+        <div class="sans-image"><span class="etiquette">Grade</span><div class="segments" id="a-galon"></div>
+          <div class="segments petits" id="l-nombre"><div class="segments" id="a-nombre"></div></div></div>
+        <div class="deux">
+          <div class="sans-image"><label class="etiquette" for="a-texte">Texte</label><input class="champ" id="a-texte" maxlength="8" placeholder="8 lettres au plus"></div>
+          <div><span class="etiquette">Ou ta propre image</span><div class="import"><label class="btn">Choisir une image<input type="file" id="a-image" accept="image/png,image/jpeg,image/webp"></label><button class="btn doux" type="button" id="a-retirer">Retirer</button></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="bas"><button class="btn danger" type="button" id="a-supprimer">Supprimer</button><span id="a-erreur" role="alert"></span><button class="btn fort" id="a-valider">Enregistrer l'insigne</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-ajout">
+  <div class="haut"><h2 id="t-ajout"></h2><button class="btn" data-ferme>Fermer</button></div>
+  <input class="champ" id="c-ajout" type="search" placeholder="Chercher un membre" aria-label="Chercher un membre">
+  <div id="liste"></div>
+</dialog>
+<script src="/s/app.js"></script>
+</body>
+</html>

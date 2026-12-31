@@ -1,0 +1,319 @@
+"""Dessine le tableau d'effectifs et la fiche (Pillow, aucun accès à Discord).
+
+Principe : une bande bleu nuit où chaque équipe porte son galon argenté sur un patch,
+comme sur la tenue d'intervention actuelle, à côté d'une feuille blanche.
+"""
+import io
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+import insignes
+
+FEUILLE = (255, 255, 255)
+ENCRE = (17, 27, 48)
+SECOND = (91, 102, 122)
+FILET = (222, 227, 234)
+DRAP = (19, 30, 56)
+CIEL = (122, 178, 226)
+BLEU = (28, 92, 166)
+ROUGE = (216, 48, 58)
+CLAIR = (168, 184, 212)
+ECUSSON = Path(__file__).parent / "logo" / "logo.png"
+
+E = 2  # suréchantillonnage : on dessine en double puis on réduit
+
+
+@dataclass
+class Membre:
+    nom: str
+    avatar: bytes | None = None
+
+
+@dataclass
+class Equipe:
+    nom: str
+    membres: list = field(default_factory=list)
+    insigne: dict | None = None  # modèle ; déduit du nom à défaut
+    profondeur: int = 0
+    parent: int | None = None  # position de l'équipe au-dessus
+
+
+# ---------------------------------------------------------------- texte
+
+def propre(texte):
+    """Retire les emojis et polices fantaisie que la police ne sait pas afficher."""
+    texte = unicodedata.normalize("NFKC", texte)
+    garde = "".join(c for c in texte
+                    if ord(c) < 0x2500 and unicodedata.category(c)[0] in "LNPZM")
+    return " ".join(garde.split()).strip("-|・·•: ") or "Sans nom"
+
+
+def police(taille, mot="", gras=True):
+    return ImageFont.truetype(str(insignes.police_pour(mot, gras)), int(taille * E))
+
+
+def ecrire(d, xy, mot, taille, couleur, ancre="lm", gras=True):
+    d.text((xy[0] * E, xy[1] * E), mot, font=police(taille, mot, gras), fill=couleur, anchor=ancre)
+
+
+def largeur(mot, taille, gras=True):
+    return police(taille, mot, gras).getlength(mot) / E
+
+
+def tronque(mot, taille, place, gras=True):
+    if largeur(mot, taille, gras) <= place:
+        return mot
+    while mot and largeur(mot + "…", taille, gras) > place:
+        mot = mot[:-1]
+    return mot.rstrip() + "…"
+
+
+def lignes(phrase, taille, place, maxi, gras=True):
+    res, reste = [], phrase.split()
+    while reste and len(res) < maxi:
+        ligne = reste.pop(0)
+        while reste and largeur(f"{ligne} {reste[0]}", taille, gras) <= place:
+            ligne += " " + reste.pop(0)
+        res.append(ligne)
+    if reste:
+        res[-1] += " " + " ".join(reste)
+    return [tronque(l, taille, place, gras) for l in res]
+
+
+def pluriel(n, mot):
+    return f"{n} {mot}{'s' if n > 1 else ''}"
+
+
+# ---------------------------------------------------------------- décor
+
+def tissu(img, x0, y0, x1, y1):
+    """Bleu nuit à trame légère, comme un tissu technique."""
+    motif = Image.new("RGB", (8, 8), DRAP)
+    for x in range(8):
+        for y in range(8):
+            if (x // 4 + y // 4) % 2:
+                motif.putpixel((x, y), tuple(c + 4 for c in DRAP))
+    ligne = Image.new("RGB", ((x1 - x0) * E, 8))
+    for x in range(0, ligne.width, 8):
+        ligne.paste(motif, (x, 0))
+    for y in range(y0 * E, y1 * E, 8):
+        img.paste(ligne.crop((0, 0, ligne.width, min(8, y1 * E - y))), (x0 * E, y))
+
+
+def bandes(img, x, y0, y1, ech=1.0):
+    """Marquage de véhicule : trois bandes inclinées, coupées net en haut et en bas."""
+    d, pente = ImageDraw.Draw(img), (y1 - y0) * .42
+    for ep, vide, c in ((46, 10, CIEL), (22, 8, FEUILLE), (14, 0, ROUGE)):
+        ep, vide = ep * ech, vide * ech
+        d.polygon([(a * E, b * E) for a, b in ((x + pente, y0), (x + pente + ep, y0), (x + ep, y1),
+                                               (x, y1))], fill=c)
+        x += ep + vide
+
+
+def patch(img, modele, cx, cy, cote, force=1.0):
+    p = insignes.dessiner(modele, cote * E)
+    ombre = Image.new("RGBA", (p.width + 40, p.height + 40), (0, 0, 0, 0))
+    ombre.paste((6, 11, 24, 170), (20, 26), p.getchannel("A"))
+    ombre = ombre.filter(ImageFilter.GaussianBlur(7))
+    if force < 1:
+        p.putalpha(p.getchannel("A").point(lambda v: int(v * force)))
+        ombre.putalpha(ombre.getchannel("A").point(lambda v: int(v * force)))
+    x, y = int(cx * E - p.width / 2), int(cy * E - p.height / 2)
+    img.paste(ombre, (x - 20, y - 20), ombre)
+    img.paste(p, (x, y), p)
+
+
+# ---------------------------------------------------------------- portraits
+
+def ouvrir(contenu, t):
+    if not contenu:
+        return None
+    try:
+        im = Image.open(io.BytesIO(contenu)).convert("RGBA")
+        fond = Image.new("RGBA", im.size, (232, 234, 238, 255))
+        return ImageOps.fit(Image.alpha_composite(fond, im).convert("RGB"), (t, t), Image.LANCZOS)
+    except OSError:
+        return None
+
+
+def portrait(img, contenu, nom, x, y, cote):
+    """Photo d'identité à coins à peine arrondis ; initiales si l'image manque."""
+    t = int(cote * E)
+    im = ouvrir(contenu, t)
+    if im is None:
+        im = Image.new("RGB", (t, t), (226, 229, 234))
+        initiales = "".join(m[0] for m in propre(nom).split()[:2]).upper()
+        ImageDraw.Draw(im).text((t / 2, t / 2), initiales, font=police(cote * 0.38, initiales),
+                                fill=(110, 119, 138), anchor="mm")
+    masque = Image.new("L", (t, t), 0)
+    ImageDraw.Draw(masque).rounded_rectangle((0, 0, t - 1, t - 1), 8 * E, fill=255)
+    img.paste(im, (int(x * E), int(y * E)), masque)
+
+
+def ecusson(img, icone, cx, cy, diam):
+    """Logo du serveur cousu sur la manche ; celui du bot à défaut."""
+    t = int(diam * E)
+    im = ouvrir(icone, t) or (ouvrir(ECUSSON.read_bytes(), t) if ECUSSON.exists() else None)
+    if im is None:
+        return
+    masque = Image.new("L", (t * 2, t * 2), 0)
+    ImageDraw.Draw(masque).ellipse((0, 0, t * 2 - 1, t * 2 - 1), fill=255)
+    masque = masque.resize((t, t), Image.LANCZOS)
+    x, y = int(cx * E - t / 2), int(cy * E - t / 2)
+    img.paste((8, 14, 30), (x + 2, y + 6),
+              masque.filter(ImageFilter.GaussianBlur(6)).point(lambda v: int(v * 0.7)))
+    img.paste(im, (x, y), masque)
+
+
+def exporter(img, l, h):
+    sortie = io.BytesIO()
+    img.resize((l, h), Image.LANCZOS).save(sortie, "PNG", optimize=True)
+    sortie.seek(0)
+    return sortie
+
+
+# ---------------------------------------------------------------- tableau d'effectifs
+
+L, BANDE, MARGE = 1160, 190, 44
+X_NOM, X_MEMBRES = 226, 552
+COTE, PAS, PAR_LIGNE, MAX_LIGNES = 122, 142, 4, 4
+ENTETE, CRAN = 232, 28
+MAX_PLANCHES = 9  # Discord accepte 10 fichiers par message
+
+
+def organigramme(equipes, icone=None, nom_serveur="", total=0, titre=""):
+    """Renvoie une ou plusieurs planches larges : Discord rétrécit les images trop hautes."""
+    rangs = []
+    for e in equipes:
+        visibles = e.membres[:PAR_LIGNE * MAX_LIGNES]
+        noms = [lignes(propre(m.nom), 27, PAS - 10, 2, False) for m in visibles]
+        etages = [noms[i:i + PAR_LIGNE] for i in range(0, len(noms), PAR_LIGNE)]
+        hauteurs = [COTE + 12 + 30 * max(len(n) for n in et) for et in etages]
+        x = X_NOM + min(e.profondeur, 4) * CRAN
+        nom = lignes(propre(e.nom), 44, X_MEMBRES - 18 - x, 3)
+        h = max(sum(hauteurs) + 18 * max(0, len(hauteurs) - 1), 48 * len(nom) + 40, 140)
+        rangs.append((e, nom, visibles, noms, hauteurs, x, h + 56))
+
+    # Une planche par tranche ; on allonge les tranches s'il y en a trop.
+    limite = 960
+    while True:
+        pages, haut = [[]], ENTETE
+        for i, r in enumerate(rangs):
+            if pages[-1] and haut + r[6] > limite:
+                pages.append([])
+                haut = 0
+            pages[-1].append((i, r))
+            haut += r[6]
+        if len(pages) <= MAX_PLANCHES:
+            break
+        limite += 200
+
+    planches = []
+    for num, page in enumerate(pages):
+        base = 0 if num else ENTETE
+        H = base + sum(r[6] for _, r in page)
+        img = Image.new("RGB", (L * E, H * E), FEUILLE)
+        tissu(img, 0, 0, BANDE, H)
+        d = ImageDraw.Draw(img)
+        droite = L - MARGE
+        if not num:
+            tissu(img, 0, 0, L, ENTETE - 24)
+            bandes(img, 898, 0, ENTETE - 24)
+            ecusson(img, icone, BANDE / 2 + 6, (ENTETE - 24) / 2, 132)
+            gros = propre(titre) if titre else propre(nom_serveur)
+            petit = pluriel(total, "membre")
+            if titre:
+                petit = f"{propre(nom_serveur)}, {petit}"
+            taille = 70
+            while taille > 46 and largeur(gros, taille) > 660:
+                taille -= 4
+            ecrire(d, (X_NOM, 88), tronque(gros, taille, 660), taille, FEUILLE)
+            ecrire(d, (X_NOM, 146), tronque(petit, 34, 640, False), 34, CLAIR, gras=False)
+
+        ancres, y = {}, base
+        for k, (i, r) in enumerate(page):
+            ancres[i] = y + 28 + (COTE / 2 if r[2] else (r[6] - 56) / 2)
+            if k:
+                d.rectangle((X_NOM * E, y * E, droite * E, y * E + 2), fill=FILET)
+            y += r[6]
+
+        # Liaisons : un trait descend de chaque équipe vers celles placées en dessous.
+        presents = [i for i, _ in page]
+        for i, r in enumerate(rangs):
+            parent = r[0].parent
+            if parent is None or r[5] == rangs[parent][5] or parent > presents[-1] or i < presents[0]:
+                continue
+            xp = rangs[parent][5] + 8
+            depart = ancres[parent] + 48 * len(rangs[parent][1]) / 2 + 28 if parent in ancres else 0
+            arrivee = ancres.get(i, H)
+            pts = [(xp, depart), (xp, arrivee)] + ([(r[5] - 8, arrivee)] if i in ancres else [])
+            d.line([(a * E, b * E) for a, b in pts], fill=CIEL, width=4 * E)
+
+        y = base
+        for i, (e, nom, visibles, noms, hauteurs, x, h) in page:
+            plein = bool(e.membres)
+            modele = e.insigne or insignes.trouver("", e.nom)
+            patch(img, modele, BANDE / 2, y + h / 2, 138, 1.0 if plein else 0.45)
+            yy = max(ancres[i] - (48 * len(nom) + 34) / 2 + 24, y + 44)
+            for ligne in nom:
+                ecrire(d, (x, yy), ligne, 44, ENCRE if plein else SECOND)
+                yy += 48
+            ecrire(d, (x, yy - 3), pluriel(len(e.membres), "membre") if plein else "Vacant", 30,
+                   SECOND, gras=False)
+            cache, ym = len(e.membres) - len(visibles), y + 28
+            for et, haut_etage in enumerate(hauteurs):
+                for c, j in enumerate(range(et * PAR_LIGNE,
+                                            min(len(visibles), (et + 1) * PAR_LIGNE))):
+                    xm = X_MEMBRES + c * PAS
+                    if cache and j == len(visibles) - 1:
+                        d.rounded_rectangle((xm * E, ym * E, (xm + COTE) * E, (ym + COTE) * E),
+                                            8 * E, fill=ENCRE)
+                        ecrire(d, (xm + COTE / 2, ym + COTE / 2), f"+{cache + 1}", 44, FEUILLE, "mm")
+                        continue
+                    portrait(img, visibles[j].avatar, visibles[j].nom, xm, ym, COTE)
+                    for q, ligne in enumerate(noms[j]):
+                        ecrire(d, (xm + COTE / 2, ym + COTE + 23 + q * 30), ligne, 27, ENCRE, "mm",
+                               False)
+                ym += haut_etage + 18
+            y += h
+        planches.append(exporter(img, L, H))
+    return planches
+
+
+# ---------------------------------------------------------------- fiche
+
+def carte(nom, equipe, modele, superieur, matricule, arrivee, avatar=None, unite="", icone=None):
+    l, h, m = 1160, 640, 270
+    img = Image.new("RGB", (l * E, h * E), FEUILLE)
+    tissu(img, 0, 0, m, h)
+    ecusson(img, icone, m / 2, 112, 132)
+    if modele:
+        patch(img, modele, m / 2, 356, 210)
+    # Marquage au bas de la bande, coupé à sa largeur.
+    pied = Image.new("RGB", (m * E, 92 * E), DRAP)
+    tissu(pied, 0, 0, m, 92)
+    bandes(pied, 66, 0, 92, .9)
+    img.paste(pied, (0, (h - 92) * E))
+    d = ImageDraw.Draw(img)
+    x, dr = m + 52, l - 52
+    portrait(img, avatar, nom, dr - 250, 52, 250)
+    place = dr - 250 - 36 - x
+    ecrire(d, (x, 74), tronque(propre(unite), 31, place, False), 31, SECOND, gras=False)
+    y = 146
+    for ligne in lignes(propre(nom), 70, place, 2):
+        ecrire(d, (x, y), ligne, 70, ENCRE)
+        y += 72
+    ecrire(d, (x, y + 2), tronque(propre(equipe), 42, place), 42, BLEU if modele else SECOND)
+    d.rectangle((x * E, 366 * E, dr * E, 370 * E - 1), fill=ENCRE)
+    champs = [("Matricule", matricule), ("Arrivée", arrivee), ("Sous les ordres de", superieur)]
+    for (champ, valeur), decal in zip(champs, (0, 180, 450)):
+        xx = x + decal
+        ecrire(d, (xx, 416), champ, 29, SECOND, gras=False)
+        taille = 42 if largeur(valeur, 42) <= dr - xx else 36
+        for j, ligne in enumerate(lignes(valeur, taille, dr - xx, 2)):
+            ecrire(d, (xx, 464 + j * 42), ligne, taille, ENCRE)
+    ecrire(d, (x, 588), "Document fictif, réservé au jeu de rôle", 26, SECOND, gras=False)
+    return exporter(img, l, h)

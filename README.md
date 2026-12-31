@@ -1,0 +1,72 @@
+# GoldenRP GN Management
+
+Bot Discord pour un serveur de jeu de rôle gendarmerie. Tu organises les équipes sur un site, en
+glisser-déposer, et le bot publie l'organigramme en grand dans un salon. L'image se met à jour
+toute seule quand une équipe, un pseudo ou un avatar change.
+
+![Exemple d'organigramme](site/exemple.png)
+
+- Équipes placées les unes sous les autres, 25 au maximum
+- 40 insignes fournis, choisis automatiquement d'après le nom de l'équipe
+- Atelier pour composer tes insignes (forme, couleurs, emblème, grade, texte) ou importer une image
+- Fiche individuelle pour chaque membre, depuis un bouton dans Discord
+
+Projet de jeu de rôle, sans lien avec la Gendarmerie nationale.
+
+## Mettre en ligne : Supabase et Render
+
+### 1. La base Supabase
+
+Un projet existant convient : le bot range ses données dans un espace à part, `hierarchie_gn`, et ne
+touche à rien d'autre. Les tables se créent toutes seules.
+
+1. Dans ton projet Supabase, clique sur **Connect**.
+2. Choisis **Session pooler** (port 5432). La connexion directe ne marche pas depuis Render : elle est
+   en IPv6.
+3. Copie l'adresse et remplace `[YOUR-PASSWORD]` par le mot de passe de la base. S'il contient des
+   caractères comme `@`, `#` ou `/`, il faut les encoder (`@` devient `%40`).
+
+### 2. Render
+
+1. **New > Blueprint**, puis choisis ce dépôt.
+2. Render demande trois valeurs :
+
+| Variable | Où la trouver |
+| --- | --- |
+| `DISCORD_TOKEN` | Portail Discord, onglet **Bot** |
+| `DISCORD_CLIENT_SECRET` | Portail Discord, onglet **OAuth2**, « Client Secret » |
+| `DATABASE_URL` | L'adresse Supabase de l'étape 1 |
+
+3. Une fois le service lancé, note son adresse, du type `https://goldenrp-gn.onrender.com`.
+
+### 3. Le portail Discord
+
+1. Onglet **OAuth2 > Redirects** : ajoute l'adresse du site suivie de `/retour`, par exemple
+   `https://goldenrp-gn.onrender.com/retour`.
+2. Onglet **Bot** : active **Server Members Intent**.
+
+Ouvre ensuite le site, connecte-toi avec Discord et clique sur **Inviter le bot**. Seules les personnes
+qui ont la permission « Gérer le serveur » peuvent modifier un serveur.
+
+### À savoir
+
+- L'offre gratuite de Render met le service en veille après 15 minutes sans visite : le bot passe alors
+  hors ligne. Pour qu'il reste allumé, prends l'offre **Starter**.
+- Un projet Supabase gratuit est mis en pause après une semaine sans activité. Il se réactive depuis
+  son tableau de bord.
+- Ne lance pas le bot sur ton PC et sur Render en même temps : il répondrait deux fois.
+
+## Lancer sur un PC
+
+Double-clique sur `Lancer.bat`. Le token est demandé la première fois et gardé dans `.env`, qui n'est
+jamais envoyé sur GitHub. Le site s'ouvre dans le navigateur, et sans `DATABASE_URL` les données vont
+dans `donnees.json`.
+
+## Commandes Discord
+
+- `/hierarchie configurer` : ouvre le site
+- `/hierarchie publier` : publie l'organigramme dans le salon
+
+## Polices
+
+[Barlow](https://github.com/jpt/barlow) et Noto Sans, sous licence SIL Open Font (`polices/`).

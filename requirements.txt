@@ -1,0 +1,3 @@
+discord.py>=2.7,<3
+Pillow>=11
+asyncpg>=0.30

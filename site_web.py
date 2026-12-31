@@ -1,0 +1,329 @@
+"""Site de configuration.
+
+En ligne (Render) : connexion avec Discord, et chacun ne voit que les serveurs où il a la
+permission « Gérer le serveur ». Sur un PC, sans DISCORD_CLIENT_SECRET : le site n'écoute que
+sur 127.0.0.1 et demande une clé tirée au hasard à chaque lancement.
+"""
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+import aiohttp
+import discord
+from aiohttp import web
+
+import equipes
+import insignes
+import rendu
+
+DOSSIER = Path(__file__).parent
+SITE, POLICES = DOSSIER / "site", DOSSIER / "polices"
+DISCORD = "https://discord.com/api/v10"
+DUREE = 7 * 24 * 3600
+CSP = ("default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; "
+       "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
+       "form-action 'self'; frame-ancestors 'none'")
+STATIQUES = {
+    "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
+    "logo.png": rendu.ECUSSON, "barlow-500.woff2": POLICES / "barlow-500.woff2",
+    "barlow-600.woff2": POLICES / "barlow-600.woff2",
+}
+
+
+def en_base64(octets):
+    return "data:image/png;base64," + base64.b64encode(octets).decode()
+
+
+class Site:
+    """`moteur` est le bot : guilds, get_guild, base, programmer, publier, planches."""
+
+    def __init__(self, moteur):
+        self.moteur = moteur
+        self.secret = os.environ.get("DISCORD_CLIENT_SECRET", "")
+        self.en_ligne = bool(self.secret)
+        self.port = int(os.environ.get("PORT") or 8420)
+        self.cle = secrets.token_urlsafe(24)
+        self.url = (os.environ.get("URL_SITE") or os.environ.get("RENDER_EXTERNAL_URL")
+                    or f"http://localhost:{self.port}").rstrip("/")
+        self.signature = hashlib.sha256(b"session:" + self.secret.encode()).digest()
+        self.dessins = asyncio.Semaphore(2)
+        self.fixe = None
+
+    @property
+    def adresse(self):
+        # Après le #, la clé reste dans le navigateur et n'apparaît dans aucun journal.
+        return self.url if self.en_ligne else f"http://127.0.0.1:{self.port}/#{self.cle}"
+
+    async def demarrer(self):
+        app = web.Application(middlewares=[self.garde], client_max_size=6 * 1024 * 1024)
+        app.add_routes([
+            web.get("/", self.accueil), web.get("/sante", self.sante),
+            web.get("/s/{fichier}", self.statique),
+            web.get("/connexion", self.connexion), web.get("/retour", self.retour),
+            web.post("/api/deconnexion", self.deconnexion),
+            web.get("/api/etat", self.etat),
+            web.post("/api/insigne", self.essai_insigne),
+            web.put("/api/serveurs/{id}", self.enregistrer),
+            web.put("/api/serveurs/{id}/insignes", self.enregistrer_persos),
+            web.post("/api/serveurs/{id}/publier", self.publier),
+            web.get("/api/serveurs/{id}/apercu", self.apercu),
+        ])
+        self.lanceur = web.AppRunner(app, access_log=None)
+        await self.lanceur.setup()
+        hote = "0.0.0.0" if self.en_ligne else "127.0.0.1"
+        try:
+            await web.TCPSite(self.lanceur, hote, self.port).start()
+        except OSError:
+            if self.en_ligne:
+                raise
+            site = web.TCPSite(self.lanceur, hote, 0)  # port déjà pris sur ce PC
+            await site.start()
+            self.port = site._server.sockets[0].getsockname()[1]
+
+    async def arreter(self):
+        await self.lanceur.cleanup()
+
+    # ------------------------------------------------------------ accès
+
+    @web.middleware
+    async def garde(self, request, handler):
+        if not self.en_ligne and request.host != f"127.0.0.1:{self.port}":
+            raise web.HTTPForbidden()
+        if request.path.startswith("/api/"):
+            request["uid"] = self.identite(request)
+            if request["uid"] is None:
+                return web.json_response({"erreur": "Reconnecte-toi"}, status=401)
+            # Un autre site ne peut pas ajouter cet en-tête : cela bloque les requêtes forgées.
+            if request.method != "GET" and request.headers.get("X-Demande") != "1":
+                raise web.HTTPForbidden()
+        try:
+            reponse = await handler(request)
+        except ValueError as e:
+            reponse = web.json_response({"erreur": str(e)}, status=400)
+        reponse.headers.setdefault("Cache-Control", "no-store")
+        reponse.headers["Content-Security-Policy"] = CSP
+        reponse.headers["X-Content-Type-Options"] = "nosniff"
+        reponse.headers["Referrer-Policy"] = "no-referrer"
+        if self.url.startswith("https://"):
+            reponse.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return reponse
+
+    def signer(self, contenu):
+        corps = base64.urlsafe_b64encode(json.dumps(contenu).encode()).decode()
+        return corps + "." + hmac.new(self.signature, corps.encode(), "sha256").hexdigest()
+
+    def lire(self, jeton):
+        corps, _, marque = (jeton or "").partition(".")
+        attendu = hmac.new(self.signature, corps.encode(), "sha256").hexdigest()
+        if not hmac.compare_digest(marque.encode(), attendu.encode()):
+            return None
+        contenu = json.loads(base64.urlsafe_b64decode(corps))
+        return contenu if contenu["fin"] > time.time() else None
+
+    def identite(self, requete):
+        """0 pour le propriétaire du PC en mode local, l'identifiant Discord en ligne, sinon None."""
+        if not self.en_ligne:
+            juste = hmac.compare_digest(requete.headers.get("X-Cle", "").encode(), self.cle.encode())
+            return 0 if juste else None
+        session = self.lire(requete.cookies.get("session"))
+        return int(session["uid"]) if session and session.get("uid") else None
+
+    def autorise(self, guild, uid):
+        if uid == 0 and not self.en_ligne:
+            return True
+        membre = guild.get_member(uid)
+        return bool(membre and membre.guild_permissions.manage_guild)
+
+    def cookie(self, reponse, nom, valeur, duree):
+        reponse.set_cookie(nom, valeur, max_age=duree, httponly=True, samesite="Lax",
+                           secure=self.url.startswith("https://"), path="/")
+
+    async def connexion(self, _):
+        if not self.en_ligne:
+            raise web.HTTPFound("/")
+        etat = secrets.token_urlsafe(24)
+        reponse = web.HTTPFound("https://discord.com/oauth2/authorize?" + urlencode({
+            "client_id": self.moteur.application_id, "response_type": "code", "scope": "identify",
+            "redirect_uri": self.url + "/retour", "state": etat, "prompt": "none"}))
+        self.cookie(reponse, "etat", self.signer({"etat": etat, "fin": time.time() + 600}), 600)
+        return reponse
+
+    async def retour(self, requete):
+        if not self.en_ligne:
+            raise web.HTTPFound("/")
+        attendu = self.lire(requete.cookies.get("etat"))
+        if not attendu or not hmac.compare_digest(attendu.get("etat", "").encode(),
+                                                  requete.query.get("state", "").encode()):
+            raise web.HTTPFound("/#erreur")
+        code = requete.query.get("code")
+        if not code:
+            raise web.HTTPFound("/#erreur")
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as s:
+                async with s.post(DISCORD + "/oauth2/token", data={
+                        "grant_type": "authorization_code", "code": code,
+                        "redirect_uri": self.url + "/retour"},
+                        auth=aiohttp.BasicAuth(str(self.moteur.application_id), self.secret)) as r:
+                    r.raise_for_status()
+                    acces = (await r.json())["access_token"]
+                async with s.get(DISCORD + "/users/@me",
+                                 headers={"Authorization": f"Bearer {acces}"}) as r:
+                    r.raise_for_status()
+                    uid = (await r.json())["id"]
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError) as e:
+            print(f"Connexion Discord refusée : {type(e).__name__} {getattr(e, 'status', '')}")
+            raise web.HTTPFound("/#erreur")
+        reponse = web.HTTPFound("/")
+        self.cookie(reponse, "session", self.signer({"uid": uid, "fin": time.time() + DUREE}), DUREE)
+        reponse.del_cookie("etat", path="/")
+        return reponse
+
+    async def deconnexion(self, _):
+        reponse = web.json_response({})
+        reponse.del_cookie("session", path="/")
+        return reponse
+
+    # ------------------------------------------------------------ pages
+
+    async def sante(self, _):
+        return web.json_response({"bot": self.moteur.is_ready()})
+
+    async def accueil(self, requete):
+        connecte = not self.en_ligne or self.identite(requete) is not None
+        return web.FileResponse(SITE / ("index.html" if connecte else "connexion.html"))
+
+    async def statique(self, requete):
+        fichier = STATIQUES.get(requete.match_info["fichier"])
+        if not fichier:
+            raise web.HTTPNotFound()
+        duree = "public, max-age=604800" if fichier.suffix == ".woff2" else "no-cache"
+        return web.FileResponse(fichier, headers={"Cache-Control": duree})
+
+    # ------------------------------------------------------------ API
+
+    def serveur(self, requete):
+        ident = requete.match_info["id"]
+        guild = self.moteur.get_guild(int(ident)) if ident.isdigit() else None
+        if guild is None or not self.autorise(guild, requete["uid"]):
+            raise ValueError("Serveur introuvable, ou tu n'as pas le droit de le gérer")
+        return guild
+
+    async def corps(self, requete):
+        try:
+            donnees = await requete.json()
+        except ValueError:
+            raise ValueError("Format inattendu")
+        if not isinstance(donnees, dict):
+            raise ValueError("Format inattendu")
+        return donnees
+
+    def bibliotheque(self):
+        """Tout ce qui ne change pas : insignes fournis et vignettes des emblèmes."""
+        if not self.fixe:
+            self.fixe = {
+                "vignettes": {c: {"nom": n, "famille": f, "modele": m, "image": insignes.en_png(m)}
+                              for c, (n, f, m) in insignes.BIBLIOTHEQUE.items()},
+                "formes": insignes.FORMES, "galons": insignes.GALONS,
+                "emblemes": {c: {"nom": n, "image": insignes.en_png(insignes.modele(embleme=c), 96)}
+                             for c, n in insignes.EMBLEMES.items()}}
+        return self.fixe
+
+    @staticmethod
+    def codes(c):
+        connus = {"p:" + p["id"] for p in c.get("persos", [])}
+        res = {}
+        for e in c.get("equipes", []):
+            code = e["insigne"]
+            valable = code in insignes.BIBLIOTHEQUE or code in connus
+            res[e["id"]] = code if valable else insignes.deduire(e["nom"])
+        return res
+
+    @staticmethod
+    def persos(c):
+        return [{**p, "image": insignes.en_png(p["modele"])} for p in c.get("persos", [])]
+
+    async def etat(self, requete):
+        if not self.moteur.is_ready():
+            return web.json_response({"erreur": "Le bot démarre"}, status=503)
+        serveurs = []
+        for g in sorted(self.moteur.guilds, key=lambda g: g.name.lower()):
+            if not self.autorise(g, requete["uid"]):
+                continue
+            c = self.moteur.base.conf(g.id)
+            serveurs.append({
+                "id": str(g.id), "nom": g.name,
+                "icone": g.icon.replace(size=128, static_format="png").url if g.icon else None,
+                "titre": c.get("titre", ""),
+                "salon": str(c["salon"]) if c.get("message") else None,
+                "salons": [{"id": str(s.id), "nom": s.name} for s in g.text_channels
+                           if s.permissions_for(g.me).send_messages
+                           and s.permissions_for(g.me).attach_files],
+                "membres": [{"id": str(m.id), "nom": m.display_name, "pseudo": m.name,
+                             "avatar": m.display_avatar.replace(size=64).url}
+                            for m in sorted(g.members, key=lambda m: m.display_name.lower())
+                            if not m.bot],
+                "equipes": c.get("equipes", []), "codes": self.codes(c), "persos": self.persos(c)})
+        fixe = await asyncio.to_thread(self.bibliotheque)
+        return web.json_response({"serveurs": serveurs, "max": equipes.MAX_EQUIPES,
+                                  "en_ligne": self.en_ligne, "invitation": self.moteur.invitation,
+                                  **fixe})
+
+    async def enregistrer(self, requete):
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        liste = equipes.valider(corps.get("equipes"))
+        c = self.moteur.base.conf(guild.id)
+        c["equipes"] = liste
+        c["titre"] = " ".join(str(corps.get("titre") or "").split())[:60]
+        await self.moteur.base.sauver(guild.id)
+        self.moteur.programmer(guild)
+        return web.json_response({"codes": self.codes(c)})
+
+    async def enregistrer_persos(self, requete):
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        liste = await asyncio.to_thread(equipes.valider_persos, corps.get("persos"))
+        c = self.moteur.base.conf(guild.id)
+        c["persos"] = liste
+        await self.moteur.base.sauver(guild.id)
+        self.moteur.programmer(guild)
+        return web.json_response({"persos": await asyncio.to_thread(self.persos, c),
+                                  "codes": self.codes(c)})
+
+    async def essai_insigne(self, requete):
+        corps = await self.corps(requete)
+
+        def dessin():
+            m = insignes.valider(corps.get("modele"))
+            return {"modele": m, "image": insignes.en_png(m, 320)}
+        async with self.dessins:
+            return web.json_response(await asyncio.to_thread(dessin))
+
+    async def publier(self, requete):
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        salon = str(corps.get("salon") or "")
+        salon = guild.get_channel(int(salon)) if salon.isdigit() else None
+        if not isinstance(salon, discord.TextChannel):
+            raise ValueError("Choisis un salon")
+        if not self.moteur.base.conf(guild.id).get("equipes"):
+            raise ValueError("Crée d'abord une équipe")
+        try:
+            await self.moteur.publier(guild, salon)
+        except discord.Forbidden:
+            raise ValueError("Le bot n'a pas le droit d'écrire dans ce salon")
+        except discord.HTTPException as e:
+            raise ValueError(f"Discord a refusé l'envoi : {e.text or e.status}")
+        return web.json_response({"salon": str(salon.id)})
+
+    async def apercu(self, requete):
+        guild = self.serveur(requete)
+        if not self.moteur.base.conf(guild.id).get("equipes"):
+            return web.json_response({"planches": []})
+        async with self.dessins:
+            planches = await self.moteur.planches(guild)
+        return web.json_response({"planches": [en_base64(p.read()) for p in planches]})

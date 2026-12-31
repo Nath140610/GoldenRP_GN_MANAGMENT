@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#131E38"/>
+  <path d="M0 712L1024 532V622L0 802Z" fill="#7AB2E2"/>
+  <path d="M0 822L1024 642V694L0 874Z" fill="#FFFFFF"/>
+  <path d="M0 894L1024 714V748L0 928Z" fill="#D8303A"/>
+  <text x="512" y="530" text-anchor="middle" font-family="Bahnschrift" font-weight="700" font-size="430" fill="#FFFFFF">GN</text>
+</svg>
