@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 FICHIER = Path(__file__).parent / "donnees.json"
 # Schéma à part : il cohabite avec un autre projet, et l'API publique de Supabase,
@@ -19,9 +19,13 @@ create table if not exists hierarchie_gn.serveurs (
 """
 
 
-def adresse_propre(url):
-    """Ne garde que sslmode : les autres options d'URL ne sont pas comprises par asyncpg."""
+def adresse_propre(url, passe=""):
+    """Ne garde que sslmode : les autres options d'URL ne sont pas comprises par asyncpg.
+    Un mot de passe donné à part remplace celui de l'adresse, quels que soient ses caractères."""
     u = urlsplit(url.strip())
+    if passe.strip():
+        acces, _, hote = u.netloc.rpartition("@")
+        u = u._replace(netloc=f"{acces.partition(':')[0]}:{quote(passe.strip(), safe='')}@{hote}")
     options = [(k, v) for k, v in parse_qsl(u.query) if k == "sslmode"]
     local = u.hostname in ("localhost", "127.0.0.1", None)
     if not options and not local:
@@ -44,9 +48,12 @@ class Base:
         import asyncpg
         # Sans cache de requêtes : obligatoire avec le « pooler » de Supabase.
         self.pool = await asyncpg.create_pool(
-            adresse_propre(self.url), min_size=0, max_size=3, statement_cache_size=0,
+            adresse_propre(self.url, os.environ.get("DATABASE_PASSWORD", "")), min_size=0, max_size=3, statement_cache_size=0,
             max_inactive_connection_lifetime=60, command_timeout=20, timeout=20)
-        await self.pool.execute(CREATION)
+        try:
+            await self.pool.execute(CREATION)
+        except asyncpg.InvalidPasswordError:
+            raise SystemExit("Supabase refuse le mot de passe : vérifie DATABASE_PASSWORD.")
         lignes = await self.pool.fetch("select id, donnees from hierarchie_gn.serveurs")
         self.donnees = {str(l["id"]): json.loads(l["donnees"]) for l in lignes}
 

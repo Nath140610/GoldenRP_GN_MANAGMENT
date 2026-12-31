@@ -23,19 +23,20 @@ touche à rien d'autre. Les tables se créent toutes seules.
 1. Dans ton projet Supabase, clique sur **Connect**.
 2. Choisis **Session pooler** (port 5432). La connexion directe ne marche pas depuis Render : elle est
    en IPv6.
-3. Copie l'adresse et remplace `[YOUR-PASSWORD]` par le mot de passe de la base. S'il contient des
-   caractères comme `@`, `#` ou `/`, il faut les encoder (`@` devient `%40`).
+3. Copie l'adresse. Le mot de passe de la base se met à part, dans `DATABASE_PASSWORD` : remplace juste
+   `[YOUR-DATABASE-PASSWORD]` par `x` dans l'adresse.
 
 ### 2. Render
 
 1. **New > Blueprint**, puis choisis ce dépôt.
-2. Render demande trois valeurs :
+2. Render demande quatre valeurs :
 
 | Variable | Où la trouver |
 | --- | --- |
 | `DISCORD_TOKEN` | Portail Discord, onglet **Bot** |
 | `DISCORD_CLIENT_SECRET` | Portail Discord, onglet **OAuth2**, « Client Secret » |
 | `DATABASE_URL` | L'adresse Supabase de l'étape 1 |
+| `DATABASE_PASSWORD` | Le mot de passe de la base Supabase |
 
 3. Une fois le service lancé, note son adresse, du type `https://goldenrp-gn.onrender.com`.
 
