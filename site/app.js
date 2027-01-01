@@ -130,6 +130,7 @@ function dessiner() {
     el('button', { className: 'btn fort', textContent: 'Créer la première équipe', onclick: () => creer(null) })));
   $('zone').scrollTop = defile;
   $('annuler').disabled = !passe.length;
+  $('grades').hidden = lignes.length < 2;
   $('compte').textContent = lignes.length ? `${lignes.length} sur ${etat.max}` : '';
   liaisons(); listeMembres();
 }
@@ -443,6 +444,44 @@ function choisirMembre(e) {
   $('c-ajout').onkeydown = ev => { if (ev.key === 'Enter') $('liste').firstChild?.click(); };
   remplir(); $('d-ajout').showModal(); $('c-ajout').focus();
 }
+// ---- ordre des grades : le serveur propose, le gérant décide
+async function ouvrirGrades() {
+  const serveur = g;
+  try {
+    if (minuteur) envoyer();
+    await envoi;
+    const r = await api(`serveurs/${serveur.id}/ordre`);
+    if (serveur !== g) return;
+    $('n-grades').textContent = !r.a_ranger ? 'Tes grades sont déjà du plus fort au moins fort.'
+      : serveur.autre ? "Voici l'ordre proposé, du plus fort au moins fort. Le gérant du serveur pourra l'accepter à sa prochaine connexion."
+      : "Voici tes équipes du plus fort au moins fort. Seul l'ordre change : les membres restent dans leur équipe, et ton ordre actuel est gardé en double.";
+    $('l-grades').replaceChildren(...r.equipes.map((e, i) => {
+      const x = serveur.equipes.find(y => y.id === e.id), n = el('li', {}, el('b', { textContent: i + 1 }),
+        el('img', { src: (x ? insigneDe(x) : etat.vignettes.grenade1).image, alt: '' }), el('span', {}, e.nom,
+          el('small', { textContent: [e.avant !== i + 1 && `Avant : place ${e.avant}`, !e.connu && 'Grade non reconnu, à vérifier'].filter(Boolean).join('. ') })));
+      n.style.setProperty('--p', Math.min(e.niveau, 4)); return n;
+    }));
+    $('g-ranger').hidden = $('g-garder').hidden = !r.a_ranger || serveur.lecture;
+    $('g-revenir').hidden = !r.copie || serveur.lecture;
+    if (!$('d-grades').open) $('d-grades').showModal();
+  } catch (e) { dire(e.message, true); }
+}
+async function changerOrdre(choix, fait) {
+  const serveur = g, boutons = ['g-ranger', 'g-garder', 'g-revenir'].map($);
+  boutons.forEach(b => b.disabled = true);
+  try {
+    const avant = JSON.stringify(serveur.equipes), r = await api(`serveurs/${serveur.id}/ordre`, 'POST', { choix });
+    serveur.ordre = false; $('d-grades').close();
+    if (choix !== 'garder') { passe.push(avant); serveur.equipes = r.equipes; dessiner(); apercuBientot(); }
+    dire(fait);
+  } catch (e) { $('n-grades').textContent = e.message; }
+  boutons.forEach(b => b.disabled = false);
+}
+$('grades').onclick = ouvrirGrades;
+$('g-ranger').onclick = () => changerOrdre('ranger', "Grades remis dans l'ordre");
+$('g-garder').onclick = () => changerOrdre('garder', 'Ton ordre est gardé');
+$('g-revenir').onclick = () => changerOrdre('revenir', "L'ordre d'avant est remis");
+
 document.querySelectorAll('[data-ferme]').forEach(b => b.onclick = () => b.closest('dialog').close());
 document.querySelectorAll('dialog').forEach(d => d.onclick = ev => { if (ev.target === d) d.close(); });
 
@@ -518,6 +557,7 @@ function choisirServeur(id) {
   afficherPromos();
   $('planches').replaceChildren();
   boutonPublier(); dessiner(); rafraichirApercu();
+  if (g.ordre && !g.lecture) ouvrirGrades(); // proposé à la connexion, jusqu'à ce que le gérant réponde
   dire(g.lecture ? (g.salon ? 'Publié dans Discord' : 'Pas encore publié') : g.salon ? 'À jour' : '');
 }
 $('sortir').onclick = async () => { if (minuteur) envoyer(); await envoi; await api('deconnexion', 'POST').catch(() => {}); location.href = '/'; };

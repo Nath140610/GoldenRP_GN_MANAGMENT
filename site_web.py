@@ -24,6 +24,7 @@ from aiohttp import web
 
 import equipes
 import formulaires
+import grades
 import insignes
 import papiers
 import rendu
@@ -103,6 +104,8 @@ class Site:
             web.post("/api/insigne", self.essai_insigne),
             web.put("/api/serveurs/{id}", self.enregistrer),
             web.put("/api/serveurs/{id}/insignes", self.enregistrer_persos),
+            web.get("/api/serveurs/{id}/ordre", self.voir_ordre),
+            web.post("/api/serveurs/{id}/ordre", self.changer_ordre),
             web.put("/api/serveurs/{id}/annonces", self.enregistrer_annonces),
             web.post("/api/serveurs/{id}/publier", self.publier),
             web.get("/api/serveurs/{id}/apercu", self.apercu),
@@ -327,6 +330,8 @@ class Site:
             serveurs.append({
                 "id": str(g.id), "nom": g.name, "lecture": lecture,
                 "pause": self.moteur.en_pause(g),
+                # Proposé une seule fois : dès que le gérant a répondu, on ne redemande plus.
+                "ordre": not c.get("ordre_vu") and grades.a_ranger(c.get("equipes", [])),
                 "modif": self.derniere(g, c) if proprio else None,
                 "icone": g.icon.replace(size=128, static_format="png").url if g.icon else None,
                 "titre": c.get("titre", ""),
@@ -370,6 +375,40 @@ class Site:
         self.moteur.programmer(guild)
         self.moteur.surveiller(guild)
         return web.json_response({"codes": self.codes(c)})
+
+    async def voir_ordre(self, requete):
+        """L'ordre proposé, du grade le plus fort au moins fort. Rien n'est modifié."""
+        guild = self.serveur(requete, lecture=True)
+        c = self.moteur.base.conf(guild.id)
+        liste = c.get("equipes", [])
+        avant = {e["id"]: i for i, (e, _) in enumerate(equipes.ranger(liste), 1)}
+        return web.json_response({
+            "a_ranger": grades.a_ranger(liste), "copie": bool(c.get("ordre_avant")),
+            "equipes": [{"id": e["id"], "nom": e["nom"], "niveau": p, "avant": avant[e["id"]],
+                         "connu": grades.rang(e["nom"]) is not None}
+                        for e, p in equipes.ranger(grades.ordonner(liste))]})
+
+    async def changer_ordre(self, requete):
+        guild, choix = self.serveur(requete), (await self.corps(requete)).get("choix")
+        c = self.moteur.base.conf(guild.id)
+        liste = c.get("equipes", [])
+        if choix == "ranger":
+            c["ordre_avant"] = grades.ids(liste)  # le double, pour pouvoir revenir en arrière
+            c["equipes"] = grades.ordonner(liste)
+        elif choix == "revenir":
+            if not c.get("ordre_avant"):
+                raise ValueError("Aucun ordre d'avant à remettre")
+            c["equipes"] = grades.revenir(liste, c.pop("ordre_avant"))
+        elif choix != "garder":
+            raise ValueError("Format inattendu")
+        c["ordre_vu"] = True
+        if choix != "garder":
+            self.signe(c, requete["uid"])
+        await self.moteur.base.sauver(guild.id)
+        if choix != "garder":
+            self.moteur.programmer(guild)
+            self.moteur.surveiller(guild)
+        return web.json_response({"equipes": c.get("equipes", [])})
 
     async def enregistrer_persos(self, requete):
         guild, corps = self.serveur(requete), await self.corps(requete)

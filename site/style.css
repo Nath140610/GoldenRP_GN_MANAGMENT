@@ -63,7 +63,7 @@ aside.cible { box-shadow: inset 0 0 0 2px var(--ciel); }
 
 main { overflow-y: auto; padding: 20px 24px 96px; }
 .barre { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 8px; }
-.barre .btn { margin-left: auto; }
+.barre .btn { margin-left: auto; } .barre .btn:not([hidden]) + .btn { margin-left: 0; }
 #compte { color: var(--discret); font-size: 14px; font-variant-numeric: tabular-nums; }
 .aide { color: var(--second); margin-bottom: 20px; max-width: 64ch; }
 #bandeau { margin-bottom: 20px; color: var(--second); }
@@ -171,6 +171,13 @@ h3 { font-size: 15px; color: var(--second); margin: 24px 0 12px; }
 .import label:focus-within { outline: 2px solid var(--ciel); outline-offset: 2px; }
 .bas { display: flex; align-items: center; gap: 12px; margin-top: 24px; }
 .bas .fort { margin-left: auto; }
+#n-grades { color: var(--second); }
+#d-grades { width: min(560px, 94vw); } #d-grades .bas { flex-wrap: wrap; } #g-revenir { padding-left: 0; }
+#g-garder:not([hidden]) { margin-left: auto; } #g-garder:not([hidden]) + .fort { margin-left: 0; }
+#l-grades { list-style: none; margin: 20px 0 0; padding: 0; max-height: 52vh; overflow-y: auto; }
+#l-grades li { display: grid; grid-template-columns: 24px 40px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 0 8px calc(var(--p) * 24px); border-top: 1px solid var(--filet); }
+#l-grades b { text-align: right; color: var(--second); font-variant-numeric: tabular-nums; } #l-grades img { width: 40px; }
+#l-grades span { overflow-wrap: anywhere; } #l-grades small { display: block; color: var(--second); font-size: 13px; }
 #a-erreur { color: var(--alerte); font-size: 14px; }
 #liste { margin-top: 12px; max-height: 50vh; overflow-y: auto; }
 .choix { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: 8px; text-align: left; }

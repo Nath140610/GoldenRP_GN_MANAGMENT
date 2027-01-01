@@ -34,7 +34,7 @@
 </aside>
 
 <main id="zone">
-  <div class="barre"><h2>Équipes</h2><span id="compte"></span><button class="btn fort" id="nouvelle">Nouvelle équipe</button></div>
+  <div class="barre"><h2>Équipes</h2><span id="compte"></span><button class="btn" id="grades">Ranger par grade</button><button class="btn fort" id="nouvelle">Nouvelle équipe</button></div>
   <p class="aide">Glisse un membre dans une équipe. Glisse une équipe au milieu d'une autre pour la placer dessous.</p>
   <p id="bandeau" hidden></p>
   <div id="equipes"></div>
@@ -103,6 +103,12 @@
   <div class="haut"><h2 id="t-ajout"></h2><button class="btn" data-ferme>Fermer</button></div>
   <input class="champ" id="c-ajout" type="search" placeholder="Chercher un membre" aria-label="Chercher un membre">
   <div id="liste"></div>
+</dialog>
+<dialog id="d-grades">
+  <div class="haut"><h2>Ranger par grade</h2><button class="btn" data-ferme>Fermer</button></div>
+  <p id="n-grades"></p>
+  <ol id="l-grades"></ol>
+  <div class="bas"><button class="btn doux" id="g-revenir">Remettre l'ordre d'avant</button><button class="btn" id="g-garder">Garder mon ordre</button><button class="btn fort" id="g-ranger">Remettre dans l'ordre</button></div>
 </dialog>
 <script src="/s/app.js"></script>
 </body>

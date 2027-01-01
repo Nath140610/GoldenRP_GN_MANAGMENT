@@ -76,6 +76,12 @@ plusieurs réponses), puis envoie le bouton dans un salon. Les membres réponden
 s'être connectés avec Discord. Le staff accepte ou refuse, et la personne reçoit la réponse en message
 privé. Les réponses ne sont visibles que par ceux qui ont « Gérer le serveur » sur ce serveur.
 
+## Ordre des grades
+
+Si les équipes d'un serveur ne vont pas du grade le plus fort au moins fort, le site propose à son gérant
+de les ranger quand il se connecte. Il voit le nouvel ordre avant d'accepter, et l'ancien est gardé pour
+revenir en arrière. Le bouton **Ranger par grade** ouvre la même fenêtre à tout moment.
+
 ## Mandats et rapports
 
 Dans **Formulaires**, l'onglet **Mandats** permet au staff de remplir un mandat (descente, perquisition,
