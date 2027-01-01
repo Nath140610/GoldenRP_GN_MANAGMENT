@@ -260,7 +260,7 @@ class Bot(discord.Client):
         if not salon:
             return
         async with self.verrou_matricules:
-            tout = tout or self.dernier_lu is None
+            tout = tout or self.dernier_lu is None or bool(self.souci_matricules)
             try:
                 options = {"limit": 3000} if tout else {
                     "limit": 200, "after": discord.Object(self.dernier_lu)}
