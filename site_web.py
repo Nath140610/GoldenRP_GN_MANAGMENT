@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -30,11 +31,12 @@ DOSSIER = Path(__file__).parent
 SITE, POLICES = DOSSIER / "site", DOSSIER / "polices"
 DISCORD = "https://discord.com/api/v10"
 DUREE = 7 * 24 * 3600
+JOURS = 90  # profondeur des statistiques
 CSP = ("default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; "
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 STATIQUES = {
-    "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
+    "admin.js": SITE / "admin.js", "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
     "commun.js": SITE / "commun.js", "pages.css": SITE / "pages.css",
     "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
     "logo.png": rendu.ECUSSON, "barlow-500.woff2": POLICES / "barlow-500.woff2",
@@ -70,6 +72,9 @@ class Site:
         app = web.Application(middlewares=[self.garde], client_max_size=6 * 1024 * 1024)
         app.add_routes([
             web.get("/", self.accueil), web.get("/sante", self.sante),
+            web.get("/admin", self.page_admin),
+            web.get("/api/admin", self.statistiques),
+            web.post("/api/admin/{id}", self.administrer),
             web.get("/formulaires", self.page_staff),
             *(web.get(c, self.page_demande) for c in (
                 "/demande", "/demande/{id}/{f}", "/demand", "/DEMANDE", "/DEMAND")),
@@ -167,6 +172,9 @@ class Site:
             return False
         return uid == (app.team.owner_id if app.team else app.owner.id)
 
+    def admin(self, uid):
+        return self.proprietaire(uid) or (uid == 0 and not self.en_ligne)
+
     def cookie(self, reponse, nom, valeur, duree):
         reponse.set_cookie(nom, valeur, max_age=duree, httponly=True, samesite="Lax",
                            secure=self.url.startswith("https://"), path="/")
@@ -180,7 +188,7 @@ class Site:
             "redirect_uri": self.url + "/retour", "state": etat, "prompt": "none"}))
         # Après la connexion, on revient à la page demandée, si c'est bien une des nôtres.
         vers = requete.query.get("vers", "")
-        if not re.fullmatch(r"/demande(/\d{1,21}/[a-z0-9]{1,32})?|/formulaires(\?serveur=\d{1,21})?", vers):
+        if not re.fullmatch(r"/demande(/\d{1,21}/[a-z0-9]{1,32})?|/admin|/formulaires(\?serveur=\d{1,21})?", vers):
             vers = "/"
         self.cookie(reponse, "etat", self.signer({"etat": etat, "vers": vers, "fin": time.time() + 600}), 600)
         return reponse
@@ -232,6 +240,15 @@ class Site:
     async def page_staff(self, requete):
         return web.FileResponse(SITE / "formulaires.html")
 
+    async def page_admin(self, requete):
+        if self.en_ligne:
+            uid = self.identite(requete)
+            if uid is None:
+                raise web.HTTPFound("/connexion?vers=/admin")
+            if not self.admin(uid):
+                raise web.HTTPNotFound()
+        return web.FileResponse(SITE / "admin.html")
+
     async def page_demande(self, requete):
         return web.FileResponse(SITE / "demande.html")
 
@@ -251,6 +268,8 @@ class Site:
                             or lecture and self.proprietaire(requete["uid"]))
         if not permis:
             raise ValueError("Serveur introuvable, ou tu n'as pas le droit de le gérer")
+        if requete.method != "GET" and self.moteur.en_pause(guild):
+            raise ValueError("Le bot est en pause sur ce serveur")
         return guild
 
     async def corps(self, requete):
@@ -299,6 +318,7 @@ class Site:
             places = {m for e in c.get("equipes", []) for m in e["membres"]}
             serveurs.append({
                 "id": str(g.id), "nom": g.name, "lecture": lecture,
+                "pause": self.moteur.en_pause(g),
                 "modif": self.derniere(g, c) if proprio else None,
                 "icone": g.icon.replace(size=128, static_format="png").url if g.icon else None,
                 "titre": c.get("titre", ""),
@@ -315,6 +335,7 @@ class Site:
                 "equipes": c.get("equipes", []), "codes": self.codes(c), "persos": self.persos(c)})
         fixe = await asyncio.to_thread(self.bibliotheque)
         return web.json_response({"serveurs": serveurs, "max": equipes.MAX_EQUIPES,
+                                  "admin": self.admin(requete["uid"]),
                                   "en_ligne": self.en_ligne, "invitation": self.moteur.invitation,
                                   **fixe})
 
@@ -408,23 +429,24 @@ class Site:
                 "lien": f"/demande/{g.id}/{f['id']}"}
                for g in self.moteur.guilds if g.get_member(requete["uid"])
                for f in self.moteur.base.conf(g.id).get("formulaires", [])
-               if f["ouvert"] and f.get("message")]
+               if f["ouvert"] and f.get("message") and not self.moteur.en_pause(g)]
         return web.json_response({"formulaires": res})
 
     async def voir_formulaire(self, requete):
         guild, membre = self.membre(requete)
         f = self.formulaire(requete, guild)
         d = await self.moteur.base.derniere(guild.id, f["id"], membre.id)
+        ouvert = f["ouvert"] and not self.moteur.en_pause(guild)
         return web.json_response({
             "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
-            "titre": f["titre"], "texte": f["texte"], "ouvert": f["ouvert"],
-            "questions": f["questions"] if f["ouvert"] else [],
+            "titre": f["titre"], "texte": f["texte"], "ouvert": ouvert,
+            "questions": f["questions"] if ouvert else [],
             "derniere": d and {k: d.get(k) for k in ("statut", "motif", "cree")}})
 
     async def deposer(self, requete):
         guild, membre = self.membre(requete)
         f = self.formulaire(requete, guild)
-        if not f["ouvert"]:
+        if not f["ouvert"] or self.moteur.en_pause(guild):
             raise ValueError("Les demandes sont fermées pour le moment")
         reponses = formulaires.repondre(f, (await self.corps(requete)).get("reponses"))
         d = await self.moteur.base.derniere(guild.id, f["id"], membre.id)
@@ -536,6 +558,79 @@ class Site:
         if not d:
             raise ValueError("Quelqu'un du staff a déjà répondu à cette demande")
         return web.json_response({"prevenu": await self.moteur.annoncer_decision(guild, d)})
+
+    # ------------------------------------------------------------ administration
+
+    async def statistiques(self, requete):
+        """Réservé au propriétaire du bot. Des demandes, il ne voit que le nombre."""
+        if not self.admin(requete["uid"]):
+            raise web.HTTPNotFound()
+        if not self.moteur.is_ready():
+            return web.json_response({"erreur": "Le bot démarre"}, status=503)
+        base, debut = self.moteur.base, datetime.now(timezone.utc) - timedelta(days=JOURS)
+        mesures, (statuts, recues) = await asyncio.gather(base.mesures(JOURS),
+                                                          base.bilan_demandes(JOURS))
+        serveurs = []
+        for g in self.moteur.guilds:
+            c, humains = base.conf(g.id), [m for m in g.members if not m.bot]
+            presents = {str(m.id) for m in humains}
+            arrivees = {}
+            for m in humains:
+                if m.joined_at and m.joined_at >= debut:
+                    jour = m.joined_at.astimezone(timezone.utc).date().isoformat()
+                    arrivees[jour] = arrivees.get(jour, 0) + 1
+            salon = g.get_channel(c.get("salon") or 0) if c.get("message") else None
+            serveurs.append({
+                "id": str(g.id), "nom": g.name, "icone": self.icone(g), "membres": len(humains),
+                "bots": len(g.members) - len(humains),
+                "proprietaire": g.owner.display_name if g.owner else None,
+                "cree": int(g.created_at.timestamp()),
+                "ajoute": int(g.me.joined_at.timestamp()) if g.me and g.me.joined_at else None,
+                "equipes": len(c.get("equipes", [])),
+                "places": len({m for e in c.get("equipes", []) for m in e["membres"]} & presents),
+                "insignes": len(c.get("persos", [])), "salon": salon.name if salon else None,
+                "annonces": bool(c.get("annonces")), "formulaires": len(c.get("formulaires", [])),
+                "modif": self.derniere(g, c), "pause": self.moteur.en_pause(g),
+                "mesures": mesures.get(g.id, {}), "arrivees": arrivees,
+                "demandes": statuts.get(g.id, {}), "recues": recues.get(g.id, {})})
+        serveurs.sort(key=lambda s: -s["membres"])
+        return web.json_response({"serveurs": serveurs,
+                                  "jour": datetime.now(timezone.utc).date().isoformat()})
+
+    async def administrer(self, requete):
+        if not self.admin(requete["uid"]):
+            raise web.HTTPNotFound()
+        ident, action = requete.match_info["id"], (await self.corps(requete)).get("action")
+        guild = self.moteur.get_guild(int(ident)) if ident.isdigit() else None
+        if guild is None:
+            raise ValueError("Le bot n'est plus sur ce serveur")
+        c = self.moteur.base.conf(guild.id)
+        if action in ("pause", "reprendre"):
+            c["pause"] = action == "pause"
+            await self.moteur.base.sauver(guild.id)
+            self.moteur.surveiller(guild)  # en pause, coupe aussi une annonce en attente
+            self.moteur.programmer(guild)
+        elif action == "actualiser":
+            if not c.get("message") or self.moteur.en_pause(guild):
+                raise ValueError("Aucun organigramme actif à actualiser sur ce serveur")
+            try:
+                await self.moteur.rafraichir(guild)
+            except discord.HTTPException as e:
+                raise ValueError(f"Discord a refusé : {e.text or e.status}")
+            if not c.get("message"):
+                raise ValueError("Le message a été supprimé dans Discord, il faut le republier")
+        elif action == "quitter":
+            try:
+                await guild.leave()
+                for _ in range(20):  # Discord confirme le départ un instant plus tard
+                    if not self.moteur.get_guild(guild.id):
+                        break
+                    await asyncio.sleep(.2)
+            except discord.HTTPException as e:
+                raise ValueError(f"Discord a refusé : {e.text or e.status}")
+        else:
+            raise ValueError("Format inattendu")
+        return web.json_response({})
 
     async def essai_insigne(self, requete):
         corps = await self.corps(requete)

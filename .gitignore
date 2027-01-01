@@ -6,4 +6,6 @@ donnees.tmp
 apercu/
 .claude/
 demandes.json
+mesures.json
+mesures.tmp
 demandes.tmp

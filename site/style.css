@@ -200,7 +200,8 @@ h3 { font-size: 15px; color: var(--second); margin: 24px 0 12px; }
   aside, #etat, #inviter, #insignes, #sortir, .aide { display: none; }
   .editeur { grid-template-rows: auto minmax(0, 1fr); }
   .editeur header { flex-wrap: wrap; padding: 10px 12px; }
-  .editeur .fin { width: 100%; margin: 0; } .editeur .fin > * { flex: 1; }
+  .editeur #serveur { flex: 1 1 0; }
+  .editeur .fin { width: 100%; margin: 0; flex-wrap: wrap; } .editeur .fin > * { flex: 1; }
   main { padding: 16px 12px 96px; }
   .equipe { margin-left: calc(var(--p) * 16px); grid-template-columns: 24px 64px minmax(0, 1fr); }
   .equipe[data-lie]::before { left: -9px; width: 8px; }

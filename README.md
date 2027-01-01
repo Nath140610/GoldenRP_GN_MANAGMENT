@@ -76,6 +76,13 @@ plusieurs réponses), puis envoie le bouton dans un salon. Les membres réponden
 s'être connectés avec Discord. Le staff accepte ou refuse, et la personne reçoit la réponse en message
 privé. Les réponses ne sont visibles que par ceux qui ont « Gérer le serveur » sur ce serveur.
 
+## Administration
+
+Le propriétaire du bot, tel que Discord le connaît, a un bouton **Admin** sur le site. Il y voit les
+membres, les gains, les arrivées et les demandes de chaque serveur, et peut mettre le bot en pause ou le
+retirer d'un serveur. Personne d'autre ne peut ouvrir cette page. Le nombre de membres est noté chaque
+jour à partir de l'installation de cette version : Discord ne donne pas l'historique d'avant.
+
 ## Commandes Discord
 
 - `/hierarchie configurer` : ouvre le site

@@ -4,11 +4,13 @@ import asyncio
 import json
 import os
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 FICHIER = Path(__file__).parent / "donnees.json"
 FICHIER_DEMANDES = FICHIER.with_name("demandes.json")
+FICHIER_MESURES = FICHIER.with_name("mesures.json")
 # Schéma à part : il cohabite avec un autre projet, et l'API publique de Supabase,
 # qui n'expose que le schéma « public », ne peut pas le lire.
 CREATION = """
@@ -26,6 +28,12 @@ create table if not exists hierarchie_gn.demandes (
     statut text not null default 'attente',
     donnees jsonb not null,
     cree timestamptz not null default now()
+);
+create table if not exists hierarchie_gn.mesures (
+    serveur bigint not null,
+    jour date not null,
+    membres integer not null,
+    primary key (serveur, jour)
 );
 create index if not exists demandes_liste on hierarchie_gn.demandes (serveur, statut, id desc);
 create unique index if not exists demandes_une_en_attente
@@ -52,6 +60,7 @@ class Base:
         self.url = url if url is not None else os.environ.get("DATABASE_URL", "")
         self.donnees = {}
         self.demandes_locales = []  # sans base de données seulement
+        self.mesures_locales = {}
         self.pool = None
         self.verrou = asyncio.Lock()
 
@@ -61,6 +70,8 @@ class Base:
                 self.donnees = json.loads(FICHIER.read_text(encoding="utf-8"))
             if FICHIER_DEMANDES.exists():
                 self.demandes_locales = json.loads(FICHIER_DEMANDES.read_text(encoding="utf-8"))
+            if FICHIER_MESURES.exists():
+                self.mesures_locales = json.loads(FICHIER_MESURES.read_text(encoding="utf-8"))
             return
         import asyncpg
         # Sans cache de requêtes : obligatoire avec le « pooler » de Supabase.
@@ -109,6 +120,54 @@ class Base:
                 if essai == 2:
                     raise
                 await asyncio.sleep(1 + essai)
+
+    # ------------------------------------------------------------ statistiques
+
+    async def mesurer(self, nombres):
+        """Garde le nombre de membres du jour : {serveur: membres}. La dernière mesure gagne."""
+        if not nombres:
+            return
+        jour = datetime.now(timezone.utc).date()
+        if self.pool:
+            await self.sql(
+                "insert into hierarchie_gn.mesures (serveur, jour, membres) "
+                "select s, $1, n from unnest($2::bigint[], $3::int[]) t(s, n) "
+                "on conflict (serveur, jour) do update set membres = excluded.membres",
+                jour, list(nombres), list(nombres.values()))
+            return
+        for serveur, n in nombres.items():
+            self.mesures_locales.setdefault(str(serveur), {})[jour.isoformat()] = n
+        self.ecrire(FICHIER_MESURES, self.mesures_locales)
+
+    async def mesures(self, jours):
+        """{serveur: {jour: membres}} sur la période."""
+        debut, res = datetime.now(timezone.utc).date() - timedelta(days=jours), {}
+        if self.pool:
+            for l in await self.sql("select serveur, jour, membres from hierarchie_gn.mesures "
+                                    "where jour >= $1 order by jour", debut):
+                res.setdefault(l["serveur"], {})[l["jour"].isoformat()] = l["membres"]
+            return res
+        return {int(s): {j: n for j, n in sorted(v.items()) if j >= debut.isoformat()}
+                for s, v in self.mesures_locales.items()}
+
+    async def bilan_demandes(self, jours):
+        """Des nombres seulement, jamais les réponses : ({serveur: {statut: n}}, {serveur: {jour: n}})."""
+        debut, statuts, recues = datetime.now(timezone.utc).date() - timedelta(days=jours), {}, {}
+        if self.pool:
+            lignes = await self.sql(
+                "select serveur, statut, (cree at time zone 'utc')::date jour, count(*)::int n "
+                "from hierarchie_gn.demandes group by 1, 2, 3")
+        else:
+            lignes = [{"serveur": x["serveur"], "statut": x["statut"], "n": 1,
+                       "jour": datetime.fromtimestamp(x["cree"], timezone.utc).date()}
+                      for x in self.demandes_locales]
+        for l in lignes:
+            s = statuts.setdefault(l["serveur"], {})
+            s[l["statut"]] = s.get(l["statut"], 0) + l["n"]
+            if l["jour"] >= debut:
+                r, j = recues.setdefault(l["serveur"], {}), l["jour"].isoformat()
+                r[j] = r.get(j, 0) + l["n"]
+        return statuts, recues
 
     # ------------------------------------------------------------ demandes
 

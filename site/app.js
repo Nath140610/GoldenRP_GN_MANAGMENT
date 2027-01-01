@@ -506,7 +506,7 @@ function choisirServeur(id) {
   $('titre-image').readOnly = g.lecture;
   const quand = g.modif && new Date(g.modif.le * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
   const modif = quand ? `Dernière modification le ${quand}${g.modif.par ? ` par ${g.modif.par}` : ''}` : '';
-  $('bandeau').textContent = [g.lecture && 'Lecture seule, tu ne gères pas ce serveur', modif].filter(Boolean).join('. ');
+  $('bandeau').textContent = [g.autre ? 'Lecture seule, tu ne gères pas ce serveur' : g.pause && 'Le bot est en pause sur ce serveur, rien ne peut être modifié', modif].filter(Boolean).join('. ');
   $('bandeau').hidden = !$('bandeau').textContent;
   $('formulaires').href = `/formulaires?serveur=${g.id}${location.hash}`;
   $('titre').textContent = g.nom; document.title = `Équipes de ${g.nom}`;
@@ -531,6 +531,8 @@ async function lancer() {
     return;
   }
   $('sortir').hidden = !etat.en_ligne;
+  $('admin').hidden = !etat.admin; $('admin').href = '/admin' + location.hash;
+  for (const s of etat.serveurs) { s.autre = s.lecture; s.lecture ||= s.pause; }
   $('inviter').href = $('inviter2').href = etat.invitation;
   document.body.classList.remove('attente');
   if (!etat.serveurs.length) { document.body.classList.add('aucun'); return dire(''); }
@@ -538,14 +540,15 @@ async function lancer() {
     $('titre').hidden = true; $('serveur').hidden = false;
     const choix = s => el('option', { value: s.id, textContent: s.nom });
     const avancement = s => `${s.nom} (${s.equipes.length ? `${s.equipes.length} équipe${s.equipes.length > 1 ? 's' : ''}` : 'vide'})`;
-    const miens = etat.serveurs.filter(s => !s.lecture), autres = etat.serveurs.filter(s => s.lecture);
+    const miens = etat.serveurs.filter(s => !s.autre), autres = etat.serveurs.filter(s => s.autre);
     autres.sort((a, b) => (b.modif?.le || 0) - (a.modif?.le || 0) || b.equipes.length - a.equipes.length);
     if (!autres.length) $('serveur').append(...miens.map(choix));
     else for (const [label, liste] of [['Mes serveurs', miens], ['Autres serveurs', autres]]) if (liste.length)
       $('serveur').append(el('optgroup', { label }, ...liste.map(s => el('option', { value: s.id, textContent: avancement(s) }))));
     $('serveur').onchange = async () => { if (minuteur) envoyer(); await envoi; choisirServeur($('serveur').value); };
   }
-  const premier = etat.serveurs.find(s => !s.lecture && s.equipes.length) || etat.serveurs.find(s => !s.lecture) || etat.serveurs.find(s => s.equipes.length) || etat.serveurs[0];
+  const voulu = new URLSearchParams(location.search).get('serveur');
+  const premier = etat.serveurs.find(s => s.id === voulu) || etat.serveurs.find(s => !s.autre && s.equipes.length) || etat.serveurs.find(s => !s.autre) || etat.serveurs.find(s => s.equipes.length) || etat.serveurs[0];
   $('serveur').value = premier.id; choisirServeur(premier.id);
 }
 lancer();

@@ -165,6 +165,7 @@ class Bot(discord.Client):
         self.avatars = {}
         self.attente = {}
         self.annonces = {}
+        self.releve = None
         self.verrous = {}
         self.limite = asyncio.Semaphore(8)
         self.base = base
@@ -191,9 +192,31 @@ class Bot(discord.Client):
         for g in self.guilds:
             self.programmer(g)
             self.surveiller(g)  # une annonce restée en attente avant un redémarrage
+        if not self.releve:
+            self.releve = asyncio.create_task(self.relever())
         if not self.pret and not self.site.en_ligne:  # pas à chaque reconnexion
             await self.ouvrir_site()
         self.pret = True
+
+    # Statistiques : le nombre de membres de chaque serveur, noté toutes les heures.
+
+    async def relever(self):
+        while True:
+            try:
+                await self.base.mesurer({g.id: sum(not m.bot for m in g.members)
+                                         for g in self.guilds if not g.unavailable and g.chunked})
+            except Exception as e:  # une panne de la base ne doit pas arrêter le relevé
+                print(f"Statistiques non enregistrées : {type(e).__name__} {e}")
+            await asyncio.sleep(3600)
+
+    async def close(self):
+        if self.releve:
+            self.releve.cancel()
+        await super().close()
+
+    def en_pause(self, guild):
+        """Le propriétaire du bot a suspendu ce serveur depuis la page d'administration."""
+        return bool(self.base.conf(guild.id).get("pause"))
 
     async def image(self, asset):
         """Télécharge un avatar ; l'URL change avec l'image, donc le cache reste juste."""
@@ -213,7 +236,7 @@ class Bot(discord.Client):
     # Mise à jour automatique du panneau, regroupée sur 5 secondes.
 
     def programmer(self, guild):
-        if not self.base.conf(guild.id).get("message"):
+        if not self.base.conf(guild.id).get("message") or self.en_pause(guild):
             return
         ancienne = self.attente.get(guild.id)
         if ancienne:
@@ -269,7 +292,7 @@ class Bot(discord.Client):
         ancienne = self.annonces.pop(guild.id, None)
         if ancienne:
             ancienne.cancel()
-        if self.base.conf(guild.id).get("annonces"):
+        if self.base.conf(guild.id).get("annonces") and not self.en_pause(guild):
             self.annonces[guild.id] = asyncio.create_task(self.annoncer_plus_tard(guild))
 
     async def annoncer_plus_tard(self, guild):
@@ -557,6 +580,9 @@ async def configurer(inter: discord.Interaction):
 
 @hierarchie.command(name="publier", description="Publier les effectifs dans ce salon")
 async def publier(inter: discord.Interaction):
+    if client.en_pause(inter.guild):
+        await inter.response.send_message("Le bot est en pause sur ce serveur.", ephemeral=True)
+        return
     if not client.base.conf(inter.guild.id).get("equipes"):
         await inter.response.send_message("Crée d'abord une équipe avec `/hierarchie configurer`.",
                                           ephemeral=True)
