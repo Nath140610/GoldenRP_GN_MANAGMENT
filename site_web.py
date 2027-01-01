@@ -142,6 +142,8 @@ class Site:
             reponse = await handler(request)
         except ValueError as e:
             reponse = web.json_response({"erreur": str(e)}, status=400)
+        if request.path == "/api/etat" or request.path.startswith("/api/serveurs"):
+            await self.noter_visite(request["uid"])
         reponse.headers.setdefault("Cache-Control", "no-store")
         reponse.headers["Content-Security-Policy"] = CSP
         reponse.headers["X-Content-Type-Options"] = "nosniff"
@@ -149,6 +151,15 @@ class Site:
         if self.url.startswith("https://"):
             reponse.headers["Strict-Transport-Security"] = "max-age=31536000"
         return reponse
+
+    async def noter_visite(self, uid):
+        """Seulement pour ceux qui gèrent un serveur, pas pour un membre qui remplit un formulaire."""
+        if not uid or not any(self.autorise(g, uid) for g in self.moteur.guilds):
+            return
+        try:
+            await self.moteur.base.visiter(uid)
+        except Exception as e:  # une panne de statistiques ne doit pas bloquer le site
+            print(f"Visite non enregistrée : {type(e).__name__} {e}")
 
     def signer(self, contenu):
         corps = base64.urlsafe_b64encode(json.dumps(contenu).encode()).decode()
@@ -695,8 +706,11 @@ class Site:
         if not self.moteur.is_ready():
             return web.json_response({"erreur": "Le bot démarre"}, status=503)
         base, debut = self.moteur.base, datetime.now(timezone.utc) - timedelta(days=JOURS)
-        mesures, (statuts, recues) = await asyncio.gather(base.mesures(JOURS),
-                                                          base.bilan_demandes(JOURS))
+        gerants = {g.id: [m for m in g.members if not m.bot and self.autorise(g, m.id)]
+                   for g in self.moteur.guilds}
+        mesures, (statuts, recues), visites = await asyncio.gather(
+            base.mesures(JOURS), base.bilan_demandes(JOURS),
+            base.visites({m.id for l in gerants.values() for m in l}, JOURS))
         serveurs = []
         for g in self.moteur.guilds:
             c, humains = base.conf(g.id), [m for m in g.members if not m.bot]
@@ -720,10 +734,26 @@ class Site:
                 "numeros": c.get("numeros", {}),
                 "modif": self.derniere(g, c), "pause": self.moteur.en_pause(g),
                 "mesures": mesures.get(g.id, {}), "arrivees": arrivees,
+                "gerants": self.gerants(g, c, gerants[g.id], visites),
                 "demandes": statuts.get(g.id, {}), "recues": recues.get(g.id, {})})
         serveurs.sort(key=lambda s: -s["membres"])
         return web.json_response({"serveurs": serveurs,
                                   "jour": datetime.now(timezone.utc).date().isoformat()})
+
+    @staticmethod
+    def gerants(guild, c, membres, visites):
+        """Qui peut gérer ce serveur sur le site, et quand il y est venu."""
+        res, modif = [], c.get("modif") or {}
+        for m in membres:
+            v = visites.get(m.id, [])
+            # Une modification prouve aussi un passage, même d'avant le suivi des visites.
+            vu = max([v[0][1]] if v else [], default=0)
+            if modif.get("par") == str(m.id):
+                vu = max(vu, modif["le"])
+            res.append({"nom": m.display_name, "avatar": m.display_avatar.replace(size=64).url,
+                        "proprietaire": bool(guild.owner and guild.owner.id == m.id),
+                        "vu": vu or None, "visites": v[:50]})
+        return sorted(res, key=lambda r: (-(r["vu"] or 0), not r["proprietaire"], r["nom"].lower()))
 
     async def administrer(self, requete):
         if not self.admin(requete["uid"]):

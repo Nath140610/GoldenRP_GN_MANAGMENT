@@ -95,7 +95,8 @@ endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en 
 
 Le propriétaire du bot, tel que Discord le connaît, a un bouton **Admin** sur le site. Il y voit les
 membres, les gains, les arrivées et les demandes de chaque serveur, et peut mettre le bot en pause ou le
-retirer d'un serveur. Personne d'autre ne peut ouvrir cette page. Le nombre de membres est noté chaque
+retirer d'un serveur. Il voit aussi quand les gérants de chaque serveur sont
+venus sur le site (90 jours gardés). Personne d'autre ne peut ouvrir cette page. Le nombre de membres est noté chaque
 jour à partir de l'installation de cette version : Discord ne donne pas l'historique d'avant.
 
 ## Commandes Discord

@@ -121,7 +121,31 @@ function dessiner() {
   $('note-demandes').textContent = `Depuis le début : ${bilan.acceptee} acceptée${bilan.acceptee > 1 ? 's' : ''}, ${bilan.refusee} refusée${bilan.refusee > 1 ? 's' : ''}`;
   fiche(seul); tableau(js);
 }
+// ---- visites des gérants sur le site
+function vu(s) {
+  if (!s) return 'Pas encore vu';
+  const d = new Date(s * 1000), minuit = new Date().setHours(0, 0, 0, 0), heure = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (Date.now() - d < 5 * 6e4) return 'Il y a moins de 5 min';
+  if (d >= minuit) return `Aujourd'hui à ${heure}`;
+  if (d >= new Date(minuit).setDate(new Date(minuit).getDate() - 1)) return `Hier à ${heure}`;
+  return `${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' })} à ${heure}`;
+}
+const dernierVu = s => Math.max(0, ...s.gerants.map(x => x.vu || 0));
+function gerants(s) {
+  $('gerants').hidden = !s;
+  if (!s) return;
+  const duree = (a, b) => b - a < 60 ? "moins d'une minute" : `${Math.round((b - a) / 60)} min`;
+  $('gerants').replaceChildren(el('h2', { textContent: 'Gérants sur le site' }),
+    el('p', { className: 'sous', textContent: 'Les personnes qui ont la permission « Gérer le serveur ». Les visites sont gardées 90 jours.' }),
+    ...s.gerants.map(x => el('div', { className: 'gerant' }, el('img', { src: x.avatar, alt: '' }),
+      el('div', {}, el('b', { textContent: x.nom }), x.proprietaire && el('small', { textContent: 'Propriétaire du serveur' })),
+      el('span', { className: x.vu ? '' : 'jamais', textContent: vu(x.vu) }),
+      x.visites.length && el('details', {}, el('summary', { textContent: `${x.visites.length} visite${x.visites.length > 1 ? 's' : ''}` }),
+        el('ul', {}, ...x.visites.map(([a, b]) => el('li', { textContent: `${quand(a)}, ${duree(a, b)}` })))) || '')),
+    s.gerants.length ? '' : el('p', { className: 'sous', textContent: 'Aucun gérant trouvé' }));
+}
 function fiche(s) {
+  gerants(s);
   $('fiche').hidden = !s;
   if (!s) return;
   const bouton = (texte, action, fait, danger) => {
@@ -148,7 +172,7 @@ function fiche(s) {
 }
 function tableau(js) {
   const colonnes = { nom: ['Serveur', s => s.nom.toLowerCase()], membres: ['Membres', s => s.membres], gain: ['Gain', s => gain(s, js)?.n ?? -Infinity], arrivees: ['Arrivées', s => somme(s.arrivees, js)],
-    equipes: ['Équipes', s => s.equipes], demandes: ['Demandes', s => somme(s.recues, js)], etat: ['État', s => +s.pause] };
+    equipes: ['Équipes', s => s.equipes], demandes: ['Demandes', s => somme(s.recues, js)], vu: ['Gérant vu', dernierVu], etat: ['État', s => +s.pause] };
   const t = $('serveurs').querySelector('table');
   t.tHead.replaceChildren(el('tr', {}, ...Object.entries(colonnes).map(([k, [nom]]) => el('th', { scope: 'col', 'aria-sort': tri === k ? (sens < 0 ? 'descending' : 'ascending') : 'none' },
     el('button', { textContent: nom, onclick: () => { sens = tri === k ? -sens : k === 'nom' ? 1 : -1; tri = k; tableau(js); } })))));
@@ -156,7 +180,7 @@ function tableau(js) {
   t.tBodies[0].replaceChildren(...[...donnees.serveurs].sort(ordre).map(s => {
     const x = gain(s, js);
     const ligne = el('tr', { onclick: () => { choisir(s.id); scrollTo({ top: 0 }); } }, el('td', {}, el('button', { className: 'nom-s' }, el('img', { src: s.icone || '/s/logo.png', alt: '' }), s.nom)),
-      ...[nombre(s.membres), x ? signe(x.n) : 'Demain', nombre(somme(s.arrivees, js)), s.equipes, nombre(somme(s.recues, js)), s.pause ? 'En pause' : s.salon ? 'Publié' : s.equipes ? 'Commencé' : 'Vide'].map(v => el('td', { textContent: v })));
+      ...[nombre(s.membres), x ? signe(x.n) : 'Demain', nombre(somme(s.arrivees, js)), s.equipes, nombre(somme(s.recues, js)), vu(dernierVu(s)), s.pause ? 'En pause' : s.salon ? 'Publié' : s.equipes ? 'Commencé' : 'Vide'].map(v => el('td', { textContent: v })));
     if (s.id === choisi) ligne.className = 'choisie';
     return ligne;
   }));

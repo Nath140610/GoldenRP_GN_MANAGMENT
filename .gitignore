@@ -7,5 +7,7 @@ apercu/
 .claude/
 demandes.json
 mesures.json
+visites.json
+visites.tmp
 mesures.tmp
 demandes.tmp

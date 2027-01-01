@@ -209,6 +209,7 @@ class Bot(discord.Client):
             try:
                 await self.base.mesurer({g.id: sum(not m.bot for m in g.members)
                                          for g in self.guilds if not g.unavailable and g.chunked})
+                await self.base.oublier_visites(90)
             except Exception as e:  # une panne de la base ne doit pas arrêter le relevé
                 print(f"Statistiques non enregistrées : {type(e).__name__} {e}")
             await asyncio.sleep(3600)

@@ -11,6 +11,8 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 FICHIER = Path(__file__).parent / "donnees.json"
 FICHIER_DEMANDES = FICHIER.with_name("demandes.json")
 FICHIER_MESURES = FICHIER.with_name("mesures.json")
+FICHIER_VISITES = FICHIER.with_name("visites.json")
+PAUSE_VISITE = 30 * 60  # au-delà, revenir sur le site compte comme une nouvelle visite
 # Schéma à part : il cohabite avec un autre projet, et l'API publique de Supabase,
 # qui n'expose que le schéma « public », ne peut pas le lire.
 CREATION = """
@@ -34,6 +36,12 @@ create table if not exists hierarchie_gn.mesures (
     jour date not null,
     membres integer not null,
     primary key (serveur, jour)
+);
+create table if not exists hierarchie_gn.visites (
+    membre bigint not null,
+    debut bigint not null,
+    fin bigint not null,
+    primary key (membre, debut)
 );
 create index if not exists demandes_liste on hierarchie_gn.demandes (serveur, statut, id desc);
 create unique index if not exists demandes_une_en_attente
@@ -61,6 +69,9 @@ class Base:
         self.donnees = {}
         self.demandes_locales = []  # sans base de données seulement
         self.mesures_locales = {}
+        self.visites_locales = []  # [membre, début, fin], en secondes
+        self.vues = {}  # dernière visite de chacun, pour ne pas écrire à chaque clic
+        self.verrou_visites = asyncio.Lock()
         self.pool = None
         self.verrou = asyncio.Lock()
 
@@ -72,6 +83,8 @@ class Base:
                 self.demandes_locales = json.loads(FICHIER_DEMANDES.read_text(encoding="utf-8"))
             if FICHIER_MESURES.exists():
                 self.mesures_locales = json.loads(FICHIER_MESURES.read_text(encoding="utf-8"))
+            if FICHIER_VISITES.exists():
+                self.visites_locales = json.loads(FICHIER_VISITES.read_text(encoding="utf-8"))
             return
         import asyncpg
         # Sans cache de requêtes : obligatoire avec le « pooler » de Supabase.
@@ -168,6 +181,49 @@ class Base:
                 r, j = recues.setdefault(l["serveur"], {}), l["jour"].isoformat()
                 r[j] = r.get(j, 0) + l["n"]
         return statuts, recues
+
+    # Visites des gérants sur le site : début et fin, jamais ce qu'ils ont fait.
+
+    async def visiter(self, membre, t=None):
+        t = int(t or time.time())
+        async with self.verrou_visites:
+            d = self.vues.get(membre)
+            if not d:  # premier passage depuis le démarrage du bot
+                d = max(((a, b) for a, b in (await self.visites([membre], 2)).get(membre, [])), default=None)
+            if d and t - d[1] < 60:
+                self.vues[membre] = d
+                return
+            suite = d and t - d[1] < PAUSE_VISITE
+            debut = d[0] if suite else t
+            if self.pool:
+                await self.sql("insert into hierarchie_gn.visites (membre, debut, fin) values ($1, $2, $3) "
+                               "on conflict (membre, debut) do update set fin = excluded.fin", membre, debut, t)
+            else:
+                self.visites_locales = [v for v in self.visites_locales if v[:2] != [membre, debut]]
+                self.visites_locales.append([membre, debut, t])
+                self.ecrire(FICHIER_VISITES, self.visites_locales)
+            self.vues[membre] = (debut, t)
+
+    async def visites(self, membres, jours):
+        """{membre: [(début, fin)]}, de la plus récente à la plus ancienne."""
+        depuis, res = int(time.time()) - jours * 86400, {}
+        if self.pool:
+            lignes = [tuple(l) for l in await self.sql(
+                "select membre, debut, fin from hierarchie_gn.visites "
+                "where membre = any($1::bigint[]) and fin >= $2", list(membres), depuis)]
+        else:
+            voulus = set(membres)
+            lignes = [v for v in self.visites_locales if v[0] in voulus and v[2] >= depuis]
+        for m, debut, fin in sorted(lignes, key=lambda v: -v[1]):
+            res.setdefault(m, []).append((debut, fin))
+        return res
+
+    async def oublier_visites(self, jours):
+        depuis = int(time.time()) - jours * 86400
+        if self.pool:
+            await self.sql("delete from hierarchie_gn.visites where fin < $1", depuis)
+        else:
+            self.visites_locales = [v for v in self.visites_locales if v[2] >= depuis]
 
     # ------------------------------------------------------------ demandes
 
