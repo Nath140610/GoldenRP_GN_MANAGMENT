@@ -25,6 +25,7 @@ from aiohttp import web
 import equipes
 import formulaires
 import insignes
+import papiers
 import rendu
 
 DOSSIER = Path(__file__).parent
@@ -32,7 +33,7 @@ SITE, POLICES = DOSSIER / "site", DOSSIER / "polices"
 DISCORD = "https://discord.com/api/v10"
 DUREE = 7 * 24 * 3600
 JOURS = 90  # profondeur des statistiques
-CSP = ("default-src 'self'; img-src 'self' data: https://cdn.discordapp.com; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; "
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 STATIQUES = {
@@ -62,6 +63,7 @@ class Site:
         self.signature = hashlib.sha256(b"session:" + self.secret.encode()).digest()
         self.dessins = asyncio.Semaphore(2)
         self.fixe = None
+        self.rapports = {}  # dernier rapport de chaque membre, contre les envois en rafale
 
     @property
     def adresse(self):
@@ -78,6 +80,13 @@ class Site:
             web.get("/formulaires", self.page_staff),
             *(web.get(c, self.page_demande) for c in (
                 "/demande", "/demande/{id}/{f}", "/demand", "/DEMANDE", "/DEMAND")),
+            web.get("/rapport/{id}", self.page_demande),
+            web.get("/api/rapport/{id}", self.voir_rapport),
+            web.post("/api/rapport/{id}", self.deposer_rapport),
+            web.put("/api/serveurs/{id}/rapport", self.regler_rapport),
+            web.delete("/api/serveurs/{id}/rapport", self.retirer_rapport),
+            web.post("/api/serveurs/{id}/mandat", self.envoyer_mandat),
+            web.post("/api/serveurs/{id}/mandat/apercu", self.apercu_mandat),
             web.get("/api/demande", self.mes_formulaires),
             web.get("/api/demande/{id}/{f}", self.voir_formulaire),
             web.post("/api/demande/{id}/{f}", self.deposer),
@@ -188,7 +197,7 @@ class Site:
             "redirect_uri": self.url + "/retour", "state": etat, "prompt": "none"}))
         # Après la connexion, on revient à la page demandée, si c'est bien une des nôtres.
         vers = requete.query.get("vers", "")
-        if not re.fullmatch(r"/demande(/\d{1,21}/[a-z0-9]{1,32})?|/admin|/formulaires(\?serveur=\d{1,21})?", vers):
+        if not re.fullmatch(r"/demande(/\d{1,21}/[a-z0-9]{1,32})?|/rapport/\d{1,21}|/admin|/formulaires(\?serveur=\d{1,21})?", vers):
             vers = "/"
         self.cookie(reponse, "etat", self.signer({"etat": etat, "vers": vers, "fin": time.time() + 600}), 600)
         return reponse
@@ -430,6 +439,11 @@ class Site:
                for g in self.moteur.guilds if g.get_member(requete["uid"])
                for f in self.moteur.base.conf(g.id).get("formulaires", [])
                if f["ouvert"] and f.get("message") and not self.moteur.en_pause(g)]
+        for g in self.moteur.guilds:
+            r = self.moteur.base.conf(g.id).get("rapport")
+            if r and r.get("message") and g.get_member(requete["uid"]) and not self.moteur.en_pause(g):
+                res.append({"serveur": g.name, "icone": self.icone(g), "titre": r["titre"],
+                            "lien": f"/rapport/{g.id}"})
         return web.json_response({"formulaires": res})
 
     async def voir_formulaire(self, requete):
@@ -457,6 +471,99 @@ class Site:
         await self.moteur.signaler_demande(guild, f, membre)
         return web.json_response({})
 
+    # ------------------------------------------------------------ rapports et mandats
+
+    def rapport_ouvert(self, guild):
+        r = self.moteur.base.conf(guild.id).get("rapport")
+        return r if r and not self.moteur.en_pause(guild) else None
+
+    async def voir_rapport(self, requete):
+        guild, membre = self.membre(requete)
+        ouvert = bool(self.rapport_ouvert(guild))
+        return web.json_response({
+            "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
+            "titre": "Rapport d'intervention", "texte": "", "ouvert": ouvert,
+            "questions": papiers.RAPPORT if ouvert else [], "derniere": None})
+
+    async def deposer_rapport(self, requete):
+        guild, membre = self.membre(requete)
+        reglage = self.rapport_ouvert(guild)
+        if not reglage:
+            raise ValueError("Les rapports sont fermés pour le moment")
+        r = papiers.valider_rapport((await self.corps(requete)).get("reponses"))
+        salon = guild.get_channel(reglage["arrivee"])
+        if not salon:
+            raise ValueError("Le salon des rapports n'existe plus, préviens le staff")
+        qui, avant = (guild.id, membre.id), time.time()
+        if avant - self.rapports.get(qui, 0) < 30:
+            raise ValueError("Attends trente secondes entre deux rapports")
+        self.rapports = {k: t for k, t in self.rapports.items() if avant - t < 30}
+        self.rapports[qui] = avant
+        try:
+            async with self.dessins:
+                image = await self.moteur.envoyer_rapport(guild, salon, membre, r)
+        except Exception as e:
+            self.rapports.pop(qui, None)  # rien n'est parti : la personne peut réessayer
+            if isinstance(e, discord.HTTPException):
+                raise ValueError("Discord a refusé l'envoi dans le salon des rapports, préviens le staff")
+            raise
+        return web.json_response({"image": en_base64(image)})
+
+    def salon_ouvert(self, guild, ident):
+        salon = self.salon(guild, str(ident or ""))
+        if not self.peut_ecrire(guild, salon):
+            raise ValueError(f"Le bot n'a pas le droit d'écrire dans #{salon.name}")
+        return salon
+
+    async def regler_rapport(self, requete):
+        """Choisit où arrivent les rapports et poste le bouton, ou le déplace."""
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        bouton, arrivee = (self.salon_ouvert(guild, corps.get(k)) for k in ("salon", "arrivee"))
+        if not self.en_ligne:
+            raise ValueError("Le bouton ne marche qu'avec le site en ligne")
+        c = self.moteur.base.conf(guild.id)
+        r = {"id": "rapport", "titre": "Rapport d'intervention", "texte": "", "ouvert": True,
+             **c.get("rapport", {}), "arrivee": arrivee.id}
+        await self.envoyer_formulaire(guild, r, bouton)
+        c["rapport"] = r
+        self.signe(c, requete["uid"])
+        await self.moteur.base.sauver(guild.id)
+        return web.json_response(self.reglage_rapport(c))
+
+    async def retirer_rapport(self, requete):
+        guild = self.serveur(requete)
+        c = self.moteur.base.conf(guild.id)
+        r = c.pop("rapport", None)
+        if r:
+            self.signe(c, requete["uid"])
+            await self.moteur.base.sauver(guild.id)
+            await self.moteur.retirer_formulaire(guild, r)
+        return web.json_response({})
+
+    @staticmethod
+    def reglage_rapport(c):
+        r = c.get("rapport")
+        return r and {"salon": str(r["salon"]), "arrivee": str(r["arrivee"])}
+
+    async def apercu_mandat(self, requete):
+        guild = self.serveur(requete)
+        m = papiers.valider_mandat(await self.corps(requete), brouillon=True)
+        icone = await self.moteur.image(guild.icon)
+        async with self.dessins:
+            image = await asyncio.to_thread(papiers.mandat, m, self.moteur.numero(guild, "mandat"),
+                                            guild.name, icone, .5)
+        return web.Response(body=image.getvalue(), content_type="image/jpeg")
+
+    async def envoyer_mandat(self, requete):
+        guild, corps = self.serveur(requete), await self.corps(requete)
+        m, salon = papiers.valider_mandat(corps), self.salon_ouvert(guild, corps.get("salon"))
+        try:
+            async with self.dessins:
+                await self.moteur.envoyer_mandat(guild, salon, m)
+        except discord.HTTPException as e:
+            raise ValueError(f"Discord a refusé l'envoi : {e.text or e.status}")
+        return web.json_response({"salon": salon.name})
+
     # ------------------------------------------------------------ formulaires, côté staff
 
     async def mes_serveurs(self, requete):
@@ -479,7 +586,11 @@ class Site:
 
     async def lister_formulaires(self, requete):
         guild = self.serveur(requete)
+        staff = guild.get_member(requete["uid"])
         return web.json_response({
+            "rapport": self.reglage_rapport(self.moteur.base.conf(guild.id)),
+            "mandat": {"types": papiers.TYPES, "mesures": papiers.MESURES,
+                       "signataire": staff.display_name[:40] if staff else ""},
             "formulaires": [self.pour_site(f)
                             for f in self.moteur.base.conf(guild.id).get("formulaires", [])],
             "salons": [{"id": str(s.id), "nom": s.name} for s in guild.text_channels
@@ -590,6 +701,7 @@ class Site:
                 "places": len({m for e in c.get("equipes", []) for m in e["membres"]} & presents),
                 "insignes": len(c.get("persos", [])), "salon": salon.name if salon else None,
                 "annonces": bool(c.get("annonces")), "formulaires": len(c.get("formulaires", [])),
+                "numeros": c.get("numeros", {}),
                 "modif": self.derniere(g, c), "pause": self.moteur.en_pause(g),
                 "mesures": mesures.get(g.id, {}), "arrivees": arrivees,
                 "demandes": statuts.get(g.id, {}), "recues": recues.get(g.id, {})})

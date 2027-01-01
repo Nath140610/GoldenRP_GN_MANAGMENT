@@ -83,6 +83,31 @@ def lignes(phrase, taille, place, maxi, gras=True):
     return [tronque(l, taille, place, gras) for l in res]
 
 
+def couper(texte, mesure, place):
+    """Retour à la ligne sans rien perdre : coupe aussi les mots plus longs que la place."""
+    res = []
+    for par in texte.split("\n"):
+        courante = ""
+        for mot in par.split():
+            while mesure(mot) > place:
+                n = len(mot)
+                while n > 1 and mesure(mot[:n]) > place:
+                    n -= 1
+                if courante:
+                    res.append(courante)
+                    courante = ""
+                res.append(mot[:n])
+                mot = mot[n:]
+            essai = f"{courante} {mot}".strip()
+            if mesure(essai) > place:
+                res.append(courante)
+                courante = mot
+            else:
+                courante = essai
+        res.append(courante)
+    return res
+
+
 def pluriel(n, mot):
     return f"{n} {mot}{'s' if n > 1 else ''}"
 
@@ -336,6 +361,65 @@ def promotion(promus, icone=None, nom_serveur=""):
         ecrire(d, (x, y + 132), tronque(propre(p.nouveau), 42, place), 42, BLEU)
         ecrire(d, (x, y + 184), tronque(f"Auparavant {propre(p.ancien)}", 31, place, False), 31,
                SECOND, gras=False)
+    return exporter(img, L, h)
+
+
+# ---------------------------------------------------------------- rapport d'intervention
+
+def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, nom_serveur=""):
+    """`r` : date et heure déjà mises en forme, matricule, contrevenant, amende, lieu, faits."""
+    x, dr, entete = X_NOM, L - MARGE, 208
+    place, aside = dr - x, 270
+    gros = 58 if len(r["contrevenant"]) <= 32 else 44  # un nom très long doit rester entier
+    nom = couper(propre(r["contrevenant"]), lambda t: largeur(t, gros), place - aside - 30)
+    lieu = lignes(propre(r["lieu"]), 38, place - 500, 3) if r["lieu"] else ["Non précisé"]
+    faits = []
+    for par in r["faits"].split("\n"):
+        faits += couper(propre(par), lambda t: largeur(t, 32, False), place) if par.strip() else [""]
+    if not r["faits"]:
+        faits = []
+    y_date = entete + 128 + 62 * len(nom)
+    y_faits = y_date + 122 + 42 * len(lieu)
+    y_pied = y_faits + (92 + 42 * len(faits) if faits else 0)
+    h = y_pied + 214
+    img = Image.new("RGB", (L * E, h * E), FEUILLE)
+    tissu(img, 0, entete, BANDE, h)
+    en_tete(img, entete, icone, "Rapport", nom_serveur)
+    if insigne:
+        patch(img, insigne, BANDE / 2, entete + 124, 138)
+    d = ImageDraw.Draw(img)
+
+    def filet(y, c=FILET, ep=2):
+        d.rectangle((x * E, y * E, dr * E, y * E + ep), fill=c)
+
+    ecrire(d, (x, entete + 50), "Contrevenant", 29, SECOND, gras=False)
+    for i, l in enumerate(nom):
+        ecrire(d, (x, entete + 102 + i * 62), l, gros, ENCRE)
+    ecrire(d, (dr, entete + 50), "Amende", 29, SECOND, "rm", False)
+    montant = f"{r['amende']:,}".replace(",", "\u00a0") + "\u00a0€" if r["amende"] else "Aucune"
+    taille = 58 if r["amende"] else 42
+    while largeur(montant, taille) > aside:
+        taille -= 2
+    ecrire(d, (dr, entete + 102), montant, taille, ROUGE if r["amende"] else SECOND, "rm")
+    filet(y_date)
+    for champ, valeur, decal in (("Date", [r["date"]], 0), ("Heure", [r["heure"]], 345), ("Lieu", lieu, 500)):
+        ecrire(d, (x + decal, y_date + 38), champ, 29, SECOND, gras=False)
+        for i, l in enumerate(valeur):
+            ecrire(d, (x + decal, y_date + 84 + i * 42), l, 38, ENCRE)
+    if faits:
+        filet(y_faits)
+        ecrire(d, (x, y_faits + 38), "Les faits", 29, SECOND, gras=False)
+        for i, l in enumerate(faits):
+            ecrire(d, (x, y_faits + 84 + i * 42), l, 32, ENCRE, gras=False)
+    filet(y_pied, ENCRE, 4 * E - 1)
+    portrait(img, avatar, auteur, x, y_pied + 32, 104)
+    xt = x + 128
+    ecrire(d, (xt, y_pied + 50), "Rédigé par", 29, SECOND, gras=False)
+    ecrire(d, (xt, y_pied + 90), tronque(propre(auteur), 42, 480), 42, ENCRE)
+    ecrire(d, (xt, y_pied + 130), tronque(f"Matricule {propre(r['matricule'])}", 31, 480, False), 31, BLEU, gras=False)
+    ecrire(d, (dr, y_pied + 50), "Numéro", 29, SECOND, "rm", False)
+    ecrire(d, (dr, y_pied + 90), numero, 42, ENCRE, "rm")
+    ecrire(d, (x, h - 34), "Document fictif, réservé au jeu de rôle", 26, SECOND, gras=False)
     return exporter(img, L, h)
 
 

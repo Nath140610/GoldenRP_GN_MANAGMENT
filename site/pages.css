@@ -40,6 +40,14 @@ dd ul { padding-left: 20px; }
 .outils .coche { margin-right: auto; }
 .pied { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 32px; color: var(--second); font-size: 14px; }
 
+.seul .volet { display: none; } .seul .vue { grid-template-columns: minmax(0, 1fr); }
+#detail > .atelier { max-width: 1240px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 32px; align-items: start; }
+.atelier h2 { margin-bottom: 16px; }
+.moities { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.feuille { position: sticky; top: 0; border-radius: 12px; overflow: hidden; background: #282b32; aspect-ratio: 1356 / 1870; }
+.feuille img { display: block; width: 100%; } .feuille img:not([src]) { visibility: hidden; }
+.explication { color: var(--second); margin-bottom: 20px; }
+
 /* ---- membre : la feuille blanche de l'organigramme */
 .demande { --fond: #fff; --carte: #fff; --haut: #eef1f5; --texte: #111b30; --second: #5b667a; --discret: #6b7588; --filet: #d3d9e2; --ciel: #1c5ca6; --alerte: #b3202b;
   color-scheme: light; font-size: 17px; }
@@ -61,6 +69,8 @@ dd ul { padding-left: 20px; }
 .question small { color: var(--second); font-size: 15px; font-weight: 500; margin-left: 8px; }
 .question .indice { margin-bottom: 10px; }
 .demande input.champ { height: 48px; }
+.demande .petit { width: 220px; }
+.recu { display: block; width: 100%; margin-top: 20px; border: 1px solid var(--filet); border-radius: 8px; }
 .demande .champ { border-color: #8d97a8; }
 .option { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 14px; border: 1px solid var(--filet); border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
 .option:hover { background: var(--haut); }
@@ -84,7 +94,8 @@ form > .erreur { margin: 24px 0 12px; min-height: 1.45em; }
   #detail { padding: 20px 16px 96px; overflow: visible; }
   .guichet #etat { display: block; position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 6; padding: 10px 14px; border-radius: 8px; background: var(--haut); color: var(--texte); white-space: normal; }
   .guichet #etat.erreur { color: var(--alerte); } .guichet #etat:empty { display: none; }
-  .duo { grid-template-columns: minmax(0, 1fr); }
+  .duo, #detail > .atelier { grid-template-columns: minmax(0, 1fr); } .feuille { position: static; }
+  .guichet nav { overflow-x: auto; }
   .marquage { opacity: .28; right: 0; }
   .tetiere .colonne { min-height: 120px; padding: 20px 0; } .tetiere img { width: 64px; height: 64px; }
 }

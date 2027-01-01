@@ -21,6 +21,7 @@ from discord import app_commands, ui
 
 import equipes
 import insignes
+import papiers
 import rendu
 from base import Base
 from site_web import Site
@@ -354,8 +355,10 @@ class Bot(discord.Client):
             if f["texte"]:
                 elements.append(ui.TextDisplay(f["texte"]))
             if f["ouvert"]:
-                elements.append(ui.ActionRow(ui.Button(
-                    label="Faire une demande", url=f"{self.site.url}/demande/{guild.id}/{f['id']}")))
+                # Le rapport a son propre salon d'arrivée, un formulaire n'en a jamais.
+                nom, lien = (("Faire un rapport", f"rapport/{guild.id}") if f.get("arrivee") else
+                             ("Faire une demande", f"demande/{guild.id}/{f['id']}"))
+                elements.append(ui.ActionRow(ui.Button(label=nom, url=f"{self.site.url}/{lien}")))
             else:
                 elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
             vue, ancien = page(*elements), guild.get_channel(f.get("salon") or 0)
@@ -406,6 +409,42 @@ class Bot(discord.Client):
             return True
         except discord.HTTPException:
             return False
+
+    # Papiers : mandats du staff et rapports des membres, numérotés par serveur
+
+    def numero(self, guild, genre):
+        n = self.base.conf(guild.id).get("numeros", {}).get(genre, 0) + 1
+        return f"{papiers.aujourdhui().year}-{n:04d}"
+
+    async def envoyer_papier(self, guild, salon, genre, dessin, titre, *suite):
+        """Dessine et poste un papier. Le numéro n'est pris que si l'envoi réussit."""
+        async with self.verrous.setdefault((genre, guild.id), asyncio.Lock()):
+            image = await asyncio.to_thread(dessin, self.numero(guild, genre))
+            octets, nom = image.getvalue(), f"{genre}.{'jpg' if genre == 'mandat' else 'png'}"
+            await salon.send(file=discord.File(image, nom), view=page(
+                ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}", description=titre[:256])),
+                *suite))
+            numeros = self.base.conf(guild.id).setdefault("numeros", {})
+            numeros[genre] = numeros.get(genre, 0) + 1
+            await self.base.sauver(guild.id)
+            return octets
+
+    async def envoyer_mandat(self, guild, salon, m):
+        icone = await self.image(guild.icon)
+        await self.envoyer_papier(
+            guild, salon, "mandat", lambda n: papiers.mandat(m, n, guild.name, icone),
+            f"{papiers.TYPES[m['type']]} visant {m['cible']}")
+
+    async def envoyer_rapport(self, guild, salon, membre, r):
+        siennes = [e for e in equipes_de(guild) if membre in e.membres]
+        avatar, icone = await asyncio.gather(self.image(membre.display_avatar), self.image(guild.icon))
+        pret = {**r, "date": papiers.en_lettres(r["date"]), "heure": r["heure"].replace(":", " h ")}
+        return await self.envoyer_papier(
+            guild, salon, "rapport",
+            lambda n: rendu.rapport(pret, n, membre.display_name, avatar,
+                                    siennes[0].insigne if siennes else None, icone, guild.name),
+            f"Rapport de {membre.display_name} sur {r['contrevenant']}",
+            ui.TextDisplay(f"Rapport de {membre.mention}"))
 
     async def planches(self, guild):
         liste = equipes_de(guild)

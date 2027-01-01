@@ -76,6 +76,14 @@ plusieurs réponses), puis envoie le bouton dans un salon. Les membres réponden
 s'être connectés avec Discord. Le staff accepte ou refuse, et la personne reçoit la réponse en message
 privé. Les réponses ne sont visibles que par ceux qui ont « Gérer le serveur » sur ce serveur.
 
+## Mandats et rapports
+
+Dans **Formulaires**, l'onglet **Mandats** permet au staff de remplir un mandat (descente, perquisition,
+arrêt, amener, recherche). Le papier se dessine en direct, puis le bot l'envoie dans le salon choisi.
+
+L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir : date,
+heure, matricule, contrevenant, amende. Le rapport arrive en image dans le salon choisi par le staff.
+
 ## Administration
 
 Le propriétaire du bot, tel que Discord le connaît, a un bouton **Admin** sur le site. Il y voit les

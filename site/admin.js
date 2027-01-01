@@ -137,7 +137,7 @@ function fiche(s) {
   const infos = [['Propriétaire', s.proprietaire || 'Inconnu'], ['Serveur créé le', date(s.cree)], ['Bot ajouté le', s.ajoute ? date(s.ajoute) : 'Inconnu'],
     ['Équipes', s.equipes ? `${s.equipes}, avec ${s.places} membre${s.places > 1 ? 's' : ''} sur ${s.membres}` : 'Aucune'],
     ['Organigramme', s.salon ? `Publié dans #${s.salon}` : 'Pas publié'], ['Insignes créés', s.insignes], ['Annonces de promotion', s.annonces ? 'Activées' : 'Coupées'],
-    ['Formulaires', s.formulaires], ['Dernière modification', s.modif ? `${quand(s.modif.le)}${s.modif.par ? ` par ${s.modif.par}` : ''}` : 'Inconnue']];
+    ['Formulaires', s.formulaires], ['Mandats envoyés', s.numeros.mandat || 0], ['Rapports reçus', s.numeros.rapport || 0], ['Dernière modification', s.modif ? `${quand(s.modif.le)}${s.modif.par ? ` par ${s.modif.par}` : ''}` : 'Inconnue']];
   $('fiche').replaceChildren(el('h2', { textContent: s.nom }),
     s.pause && el('p', { className: 'alerte', textContent: 'En pause : personne ne peut modifier les équipes ni envoyer de demande.' }) || '',
     el('dl', {}, ...infos.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })))),

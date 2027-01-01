@@ -13,6 +13,7 @@ async function api(chemin, methode = 'GET', corps) {
     r = await fetch('/api/' + chemin, { method: methode, body: corps && JSON.stringify(corps),
       headers: { 'X-Cle': cle, 'X-Demande': '1', 'Content-Type': 'application/json' } });
   } catch { throw Error('Le site ne répond plus, réessaie dans un instant'); }
+  if (r.ok && r.headers.get('Content-Type').startsWith('image/')) return r.blob();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(Error(d.erreur || 'Erreur du bot'), { code: r.status });
   return d;

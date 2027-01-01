@@ -175,21 +175,90 @@ async function supprimer() {
   } catch (e) { dire(e.message, true); }
 }
 
+// ---- mandats : le papier se dessine pendant qu'on le remplit
+const ici = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString(); };
+const legende = (id, texte, champ) => el('div', {}, el('label', { className: 'etiquette', htmlFor: id, textContent: texte }), Object.assign(champ, { id }));
+const choixSalon = valeur => { const s = el('select', { className: 'champ' }, el('option', { value: '', textContent: 'Choisir un salon' }), ...salons.map(x => el('option', { value: x.id, textContent: '# ' + x.nom }))); s.value = valeur || ''; return s; };
+const brouillons = {}; // un par serveur, gardé quand on change d'onglet
+function mandats(infos) {
+  const m = brouillons[serveur] ||= { type: 'descente', cible: '', lieu: '', unite: '', motif: '', signataire: infos.signataire, fonction: '', date: ici().slice(0, 10), heure: ici().slice(11, 16), mesures: [], salon: '' };
+  const image = el('img', { alt: 'Aperçu du mandat' }), n = tour;
+  let minuteur, occupe = false, encore = false;
+  async function apercu() {
+    if (occupe) { encore = true; return; }
+    occupe = true;
+    try {
+      const b = await api(base() + 'mandat/apercu', 'POST', m);
+      if (n === tour) { const avant = image.src; image.src = URL.createObjectURL(b); if (avant) URL.revokeObjectURL(avant); }
+    } catch (e) { if (n === tour) dire(e.message, true); }
+    occupe = false;
+    if (encore && n === tour) { encore = false; apercu(); }
+  }
+  const change = () => { clearTimeout(minuteur); minuteur = setTimeout(apercu, 500); };
+  const saisie = (cle, props = {}, balise = 'input') => { const c = el(balise, { className: 'champ', autocomplete: 'off', ...props, value: m[cle] }); c.oninput = () => { m[cle] = c.value; change(); }; return c; };
+  const type = el('select', { className: 'champ', onchange: () => { m.type = type.value; change(); } }, ...Object.entries(infos.types).map(([v, t]) => el('option', { value: v, textContent: t })));
+  type.value = m.type;
+  const salon = choixSalon(m.salon); m.salon = salon.value;
+  salon.onchange = () => { m.salon = salon.value; };
+  const envoyer = el('button', { className: 'btn fort', textContent: 'Envoyer le mandat', onclick: async () => {
+    envoyer.disabled = true; dire('Envoi en cours…');
+    try { const r = await api(base() + 'mandat', 'POST', m); dire(`Mandat envoyé dans #${r.salon}`); if (n === tour) apercu(); }
+    catch (e) { dire(e.message, true); } finally { envoyer.disabled = false; }
+  } });
+  $('detail').replaceChildren(el('div', { className: 'atelier' },
+    el('div', {}, el('h2', { textContent: 'Nouveau mandat' }),
+      el('div', { className: 'bloc' }, legende('m-type', 'Type', type),
+        legende('m-cible', 'Qui est visé', saisie('cible', { maxLength: 70, placeholder: 'Un gang ou une personne' })), legende('m-lieu', 'Lieu', saisie('lieu', { maxLength: 90 })),
+        el('div', { className: 'moities' }, legende('m-date', 'Date', saisie('date', { type: 'date' })), legende('m-heure', 'Heure', saisie('heure', { type: 'time' }))),
+        legende('m-unite', 'Unité engagée', saisie('unite', { maxLength: 60, placeholder: 'GIGN, PSIG' })), legende('m-motif', 'Motif', saisie('motif', { maxLength: 900 }, 'textarea'))),
+      el('h3', { textContent: 'Mesures autorisées' }),
+      el('div', { className: 'bloc' }, ...Object.entries(infos.mesures).map(([k, t]) => {
+        const c = el('input', { type: 'checkbox', checked: m.mesures.includes(k), onchange: () => { m.mesures = m.mesures.filter(x => x !== k).concat(c.checked ? k : []); change(); } });
+        return el('label', { className: 'coche' }, c, el('span', { textContent: t }));
+      })),
+      el('h3', { textContent: 'Signature' }),
+      el('div', { className: 'bloc' }, legende('m-signataire', 'Nom du signataire', saisie('signataire', { maxLength: 40 })), legende('m-fonction', 'Fonction', saisie('fonction', { maxLength: 60, placeholder: "juge d'instruction" }))),
+      el('h3', { textContent: 'Dans Discord' }),
+      el('div', { className: 'bloc' }, legende('m-salon', 'Envoyer le mandat dans', salon), envoyer)),
+    el('div', { className: 'feuille' }, image)));
+  apercu();
+}
+
+// ---- rapports : un bouton pour tous, les images arrivent dans le salon choisi
+function rapports(reglage) {
+  const salon = choixSalon(reglage?.salon), arrivee = choixSalon(reglage?.arrivee);
+  const envoyer = el('button', { className: 'btn fort', textContent: reglage ? 'Mettre à jour' : 'Envoyer le bouton', onclick: async () => {
+    if (!salon.value || !arrivee.value) return dire('Choisis les deux salons', true);
+    envoyer.disabled = true; dire('Envoi en cours…');
+    try { rapports(await api(base() + 'rapport', 'PUT', { salon: salon.value, arrivee: arrivee.value })); dire('Le bouton est dans Discord'); }
+    catch (e) { dire(e.message, true); envoyer.disabled = false; }
+  } });
+  const retirer = async () => { try { await api(base() + 'rapport', 'DELETE'); rapports(null); dire('Bouton retiré'); } catch (e) { dire(e.message, true); } };
+  $('detail').replaceChildren(el('div', { className: 'barre' }, el('h2', { textContent: "Rapports d'intervention" })),
+    el('p', { className: 'explication', textContent: "Tous les membres du serveur peuvent cliquer sur le bouton. Ils remplissent la date, l'heure, leur matricule, le contrevenant et l'amende, puis le bot poste le rapport en image." }),
+    el('div', { className: 'bloc' }, legende('r-salon', 'Mettre le bouton dans', salon), legende('r-arrivee', 'Poster les rapports dans', arrivee), el('div', {}, envoyer)),
+    reglage ? el('div', { className: 'pied' }, confirmer(el('button', { className: 'btn danger', textContent: 'Retirer le bouton' }), 'Confirmer le retrait', retirer), el('span', { textContent: 'Les rapports déjà postés restent dans Discord' })) : '');
+}
+
 // ---- navigation
 async function montrer(v) {
   vue = v; modifie = false; f = null; tour++; dire('');
-  for (const x of ['demandes', 'formulaires']) $('v-' + x).setAttribute('aria-pressed', x === v);
+  document.body.classList.toggle('seul', v === 'mandats' || v === 'rapports');
+  for (const x of ['demandes', 'formulaires', 'mandats', 'rapports']) $('v-' + x).setAttribute('aria-pressed', x === v);
   $('volet').replaceChildren(); $('detail').replaceChildren();
   try {
     if (v === 'demandes') return await chargerDemandes();
     const n = tour, r = await api(base() + 'formulaires');
     if (n !== tour) return;
     formulaires = r.formulaires; salons = r.salons;
+    if (v === 'mandats') return mandats(r.mandat);
+    if (v === 'rapports') return rapports(r.rapport);
     choisir(formulaires[0] || null);
   } catch (e) { dire(e.message, true); }
 }
 $('v-demandes').onclick = () => quitter() && montrer('demandes');
 $('v-formulaires').onclick = () => vue !== 'formulaires' && montrer('formulaires');
+for (const v of ['mandats', 'rapports']) $('v-' + v).onclick = () => vue !== v && quitter() && montrer(v);
 async function lancer() {
   let r;
   try { r = await api('serveurs'); }
