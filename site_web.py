@@ -63,7 +63,6 @@ class Site:
         self.signature = hashlib.sha256(b"session:" + self.secret.encode()).digest()
         self.dessins = asyncio.Semaphore(2)
         self.fixe = None
-        self.rapports = {}  # dernier rapport de chaque membre, contre les envois en rafale
 
     @property
     def adresse(self):
@@ -473,13 +472,9 @@ class Site:
 
     # ------------------------------------------------------------ rapports et mandats
 
-    def rapport_ouvert(self, guild):
-        r = self.moteur.base.conf(guild.id).get("rapport")
-        return r if r and not self.moteur.en_pause(guild) else None
-
     async def voir_rapport(self, requete):
         guild, membre = self.membre(requete)
-        ouvert = bool(self.rapport_ouvert(guild))
+        ouvert = bool(self.moteur.rapport_ouvert(guild))
         return web.json_response({
             "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
             "titre": "Rapport d'intervention", "texte": "", "ouvert": ouvert,
@@ -487,26 +482,8 @@ class Site:
 
     async def deposer_rapport(self, requete):
         guild, membre = self.membre(requete)
-        reglage = self.rapport_ouvert(guild)
-        if not reglage:
-            raise ValueError("Les rapports sont fermés pour le moment")
-        r = papiers.valider_rapport((await self.corps(requete)).get("reponses"))
-        salon = guild.get_channel(reglage["arrivee"])
-        if not salon:
-            raise ValueError("Le salon des rapports n'existe plus, préviens le staff")
-        qui, avant = (guild.id, membre.id), time.time()
-        if avant - self.rapports.get(qui, 0) < 30:
-            raise ValueError("Attends trente secondes entre deux rapports")
-        self.rapports = {k: t for k, t in self.rapports.items() if avant - t < 30}
-        self.rapports[qui] = avant
-        try:
-            async with self.dessins:
-                image = await self.moteur.envoyer_rapport(guild, salon, membre, r)
-        except Exception as e:
-            self.rapports.pop(qui, None)  # rien n'est parti : la personne peut réessayer
-            if isinstance(e, discord.HTTPException):
-                raise ValueError("Discord a refusé l'envoi dans le salon des rapports, préviens le staff")
-            raise
+        image = await self.moteur.deposer_rapport(
+            guild, membre, (await self.corps(requete)).get("reponses"))
         return web.json_response({"image": en_base64(image)})
 
     def salon_ouvert(self, guild, ident):

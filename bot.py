@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import sys
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -168,6 +169,8 @@ class Bot(discord.Client):
         self.annonces = {}
         self.releve = None
         self.verrous = {}
+        self.rapports = {}  # dernier rapport de chaque membre, contre les envois en rafale
+        self.brouillons = {}  # rapports refusés, pour les corriger sans tout réécrire
         self.limite = asyncio.Semaphore(8)
         self.base = base
         self.site = None  # posé par principal()
@@ -356,9 +359,14 @@ class Bot(discord.Client):
                 elements.append(ui.TextDisplay(f["texte"]))
             if f["ouvert"]:
                 # Le rapport a son propre salon d'arrivée, un formulaire n'en a jamais.
-                nom, lien = (("Faire un rapport", f"rapport/{guild.id}") if f.get("arrivee") else
-                             ("Faire une demande", f"demande/{guild.id}/{f['id']}"))
-                elements.append(ui.ActionRow(ui.Button(label=nom, url=f"{self.site.url}/{lien}")))
+                if f.get("arrivee"):  # le lien sert de secours quand l'hébergeur a endormi le bot
+                    boutons = (ui.Button(label="Faire un rapport", custom_id="gn:rapport",
+                                         style=discord.ButtonStyle.primary),
+                               ui.Button(label="Par le site", url=f"{self.site.url}/rapport/{guild.id}"))
+                else:
+                    boutons = (ui.Button(label="Faire une demande",
+                                         url=f"{self.site.url}/demande/{guild.id}/{f['id']}"),)
+                elements.append(ui.ActionRow(*boutons))
             else:
                 elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
             vue, ancien = page(*elements), guild.get_channel(f.get("salon") or 0)
@@ -435,6 +443,33 @@ class Bot(discord.Client):
             guild, salon, "mandat", lambda n: papiers.mandat(m, n, guild.name, icone),
             f"{papiers.TYPES[m['type']]} visant {m['cible']}")
 
+    def rapport_ouvert(self, guild):
+        r = self.base.conf(guild.id).get("rapport")
+        return r if r and not self.en_pause(guild) else None
+
+    async def deposer_rapport(self, guild, membre, brut):
+        """Vérifie et poste un rapport, venu de Discord ou du site. Renvoie l'image."""
+        reglage = self.rapport_ouvert(guild)
+        if not reglage:
+            raise ValueError("Les rapports sont fermés pour le moment")
+        r = papiers.valider_rapport(brut)
+        salon = guild.get_channel(reglage["arrivee"])
+        if not salon:
+            raise ValueError("Le salon des rapports n'existe plus, préviens le staff")
+        qui, avant = (guild.id, membre.id), time.time()
+        if avant - self.rapports.get(qui, 0) < 30:
+            raise ValueError("Attends trente secondes entre deux rapports")
+        self.rapports = {k: t for k, t in self.rapports.items() if avant - t < 30}
+        self.rapports[qui] = avant
+        try:
+            async with self.site.dessins:
+                return await self.envoyer_rapport(guild, salon, membre, r)
+        except Exception as e:
+            self.rapports.pop(qui, None)  # rien n'est parti : la personne peut réessayer
+            if isinstance(e, discord.HTTPException):
+                raise ValueError("Discord a refusé l'envoi dans le salon des rapports, préviens le staff")
+            raise
+
     async def envoyer_rapport(self, guild, salon, membre, r):
         siennes = [e for e in equipes_de(guild) if membre in e.membres]
         avatar, icone = await asyncio.gather(self.image(membre.display_avatar), self.image(guild.icon))
@@ -483,6 +518,13 @@ class Bot(discord.Client):
         valeurs = (inter.data or {}).get("values", [])
         if action == "gn:equipe":
             await inter.response.send_message(view=vue_equipe(inter.guild), ephemeral=True)
+        elif action == "gn:rapport":
+            if self.rapport_ouvert(inter.guild):
+                await inter.response.send_modal(
+                    FenetreRapport(self.brouillons.get((inter.guild.id, inter.user.id), {})))
+            else:
+                await inter.response.send_message("Les rapports sont fermés pour le moment.",
+                                                  ephemeral=True)
         elif action == "gn:moi":
             await envoyer_fiche(inter, inter.user)
         elif action == "gn:pole" and valeurs:
@@ -494,6 +536,45 @@ class Bot(discord.Client):
             else:
                 await inter.response.send_message("Cette personne n'est plus sur le serveur.",
                                                   ephemeral=True)
+
+
+class FenetreRapport(ui.Modal):
+    """Le rapport, rempli dans Discord. Une fenêtre y contient cinq champs au maximum."""
+
+    def __init__(self, brouillon):
+        super().__init__(title="Rapport d'intervention", timeout=3600)
+        self.champs = {}
+        for cle, nom, aide, requis, maxi, long in (
+                ("quand", "Date et heure", None, True, 30, False),
+                ("matricule", "Ton matricule", None, True, 20, False),
+                ("contrevenant", "Contrevenant", None, True, 60, False),
+                ("amende", "Montant de l'amende", "Laisse vide s'il n'y en a pas", False, 15, False),
+                ("faits", "Lieu et faits", "Facultatif", False, 900, True)):
+            defaut = brouillon.get(cle) or (
+                papiers.maintenant().strftime("%d/%m/%Y %H:%M") if cle == "quand" else None)
+            self.champs[cle] = ui.TextInput(
+                style=discord.TextStyle.paragraph if long else discord.TextStyle.short,
+                required=requis, max_length=maxi, default=defaut)
+            self.add_item(ui.Label(text=nom, description=aide, component=self.champs[cle]))
+
+    async def on_submit(self, inter):
+        await inter.response.defer(ephemeral=True, thinking=True)
+        saisie, qui = {k: c.value or "" for k, c in self.champs.items()}, (inter.guild.id, inter.user.id)
+        try:
+            await client.deposer_rapport(inter.guild, inter.user, papiers.depuis_discord(saisie))
+        except Exception as e:
+            if not isinstance(e, ValueError):
+                print(f"Rapport non envoyé sur {inter.guild.name} : {type(e).__name__} {e}")
+            if len(client.brouillons) > 500:
+                client.brouillons.pop(next(iter(client.brouillons)))
+            client.brouillons[qui] = saisie
+            texte = str(e) if isinstance(e, ValueError) else "Le rapport n'est pas parti, réessaie"
+            await inter.followup.send(ephemeral=True, view=page(
+                ui.TextDisplay(f"{texte}. Ce que tu as écrit est gardé."),
+                ui.ActionRow(ui.Button(label="Corriger", custom_id="gn:rapport"))))
+            return
+        client.brouillons.pop(qui, None)
+        await inter.followup.send("Rapport envoyé.", ephemeral=True)
 
 
 # ---------------------------------------------------------------- messages

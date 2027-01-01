@@ -3,6 +3,7 @@ n'importe quel membre. Ici, la vérification de ce qui arrive du site et le dess
 import io
 import math
 import random
+import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -33,13 +34,17 @@ RAPPORT = [
 ]
 
 
-def aujourdhui():
-    """La date en France : l'hébergeur vit à l'heure universelle."""
+def maintenant():
+    """L'heure en France : l'hébergeur vit à l'heure universelle."""
     try:
         zone = ZoneInfo("Europe/Paris")
     except KeyError:  # fuseaux absents de la machine
         zone = timezone(timedelta(hours=1))
-    return datetime.now(zone).date()
+    return datetime.now(zone)
+
+
+def aujourdhui():
+    return maintenant().date()
 
 
 def en_lettres(iso):
@@ -58,6 +63,24 @@ def jour_heure(brut):
     except ValueError:
         raise ValueError("Choisis une heure")
     return jour, heure
+
+
+def depuis_discord(saisie):
+    """Une fenêtre Discord n'a que du texte : on y lit la date, l'heure et le montant."""
+    r = dict(saisie)
+    lu = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\D+(\d{1,2})\s*[:hH]\s*(\d{2})",
+                      saisie["quand"].strip(), re.ASCII)
+    if not lu:
+        raise ValueError("Écris la date et l'heure comme ceci : 25/09/2027 21:40")
+    j, mois, an, h, mn = (int(x) for x in lu.groups())
+    try:
+        d = datetime(an + 2000 if an < 100 else an, mois, j, h, mn)
+    except ValueError:
+        raise ValueError("Cette date ou cette heure n'existe pas")
+    r["date"], r["heure"] = d.date().isoformat(), d.strftime("%H:%M")
+    amende = re.sub(r"[\s€]", "", saisie["amende"]).lower()
+    r["amende"] = "" if amende in ("aucune", "non", "rien") else amende
+    return r
 
 
 def valider_rapport(brut):

@@ -81,8 +81,9 @@ privé. Les réponses ne sont visibles que par ceux qui ont « Gérer le serveur
 Dans **Formulaires**, l'onglet **Mandats** permet au staff de remplir un mandat (descente, perquisition,
 arrêt, amener, recherche). Le papier se dessine en direct, puis le bot l'envoie dans le salon choisi.
 
-L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir : date,
-heure, matricule, contrevenant, amende. Le rapport arrive en image dans le salon choisi par le staff.
+L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir sans quitter
+Discord : date, heure, matricule, contrevenant, amende. Le bouton « Par le site » dépanne quand Render a
+endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en image dans le salon choisi par le staff.
 
 ## Administration
 
