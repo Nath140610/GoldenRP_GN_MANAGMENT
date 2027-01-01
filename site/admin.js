@@ -161,14 +161,34 @@ function fiche(s) {
   const infos = [['Propriétaire', s.proprietaire || 'Inconnu'], ['Serveur créé le', date(s.cree)], ['Bot ajouté le', s.ajoute ? date(s.ajoute) : 'Inconnu'],
     ['Équipes', s.equipes ? `${s.equipes}, avec ${s.places} membre${s.places > 1 ? 's' : ''} sur ${s.membres}` : 'Aucune'],
     ['Organigramme', s.salon ? `Publié dans #${s.salon}` : 'Pas publié'], ['Insignes créés', s.insignes], ['Annonces de promotion', s.annonces ? 'Activées' : 'Coupées'],
-    ['Formulaires', s.formulaires], ['Mandats envoyés', s.numeros.mandat || 0], ['Rapports reçus', s.numeros.rapport || 0], ['Dernière modification', s.modif ? `${quand(s.modif.le)}${s.modif.par ? ` par ${s.modif.par}` : ''}` : 'Inconnue']];
+    ['Formulaires', s.formulaires], ['Mandats envoyés', s.numeros.mandat || 0], ['Rapports reçus', s.numeros.rapport || 0], ...(s.matricules ? [['Matricules trouvés', s.matricules.souci || s.matricules.total]] : []), ['Dernière modification', s.modif ? `${quand(s.modif.le)}${s.modif.par ? ` par ${s.modif.par}` : ''}` : 'Inconnue']];
+  const raison = el('textarea', { id: 'raison', className: 'champ', maxLength: 300, required: true });
+  const valider = el('button', { className: 'btn danger', textContent: 'Bannir' });
+  const ban = el('form', { id: 'ban', hidden: true }, el('label', { htmlFor: 'raison', textContent: 'Raison du bannissement' }), raison,
+    el('p', { className: 'sous', textContent: 'Le bot quitte le serveur et repart si on le réinvite. Ses gérants voient cette raison sur le site. Leurs équipes sont gardées.' }), valider);
+  ban.onsubmit = async ev => {
+    ev.preventDefault(); valider.disabled = true; dire('En cours…');
+    try { await api('admin/' + s.id, 'POST', { action: 'bannir', raison: raison.value }); choisi = ''; await charger(); dire(`${s.nom} est banni`); }
+    catch (e) { dire(e.message, true); valider.disabled = false; }
+  };
   $('fiche').replaceChildren(el('h2', { textContent: s.nom }),
     s.pause && el('p', { className: 'alerte', textContent: 'En pause : personne ne peut modifier les équipes ni envoyer de demande.' }) || '',
     el('dl', {}, ...infos.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })))),
     el('div', { className: 'boutons' }, el('a', { className: 'btn', textContent: 'Voir les équipes', href: `/?serveur=${s.id}${location.hash}` }),
       s.salon && !s.pause && bouton("Actualiser l'image", 'actualiser', 'Organigramme actualisé dans Discord'),
       s.pause ? bouton('Enlever la pause', 'reprendre', 'Le bot est de nouveau actif') : bouton('Mettre en pause', 'pause', 'Le bot est en pause sur ce serveur'),
-      bouton('Retirer le bot', 'quitter', 'Le bot a quitté le serveur', 'Confirmer : le bot quitte le serveur')));
+      bouton('Retirer le bot', 'quitter', 'Le bot a quitté le serveur', 'Confirmer : le bot quitte le serveur'),
+      el('button', { className: 'btn danger', textContent: 'Bannir ce serveur', onclick: () => { ban.hidden = !ban.hidden; if (!ban.hidden) raison.focus(); } })), ban);
+}
+function bannis() {
+  $('bannis').hidden = !donnees.bannis.length;
+  $('bannis').replaceChildren(el('h2', { textContent: 'Serveurs bannis' }), ...donnees.bannis.map(b => el('div', { className: 'banni' },
+    el('div', {}, el('b', { textContent: b.nom }), el('p', { className: 'sous', textContent: `Le ${date(b.le)} : ${b.raison}` })),
+    el('button', { className: 'btn', textContent: 'Débannir', onclick: async ev => {
+      ev.target.disabled = true;
+      try { await api('admin/' + b.id, 'POST', { action: 'debannir' }); await charger(); dire(`${b.nom} n'est plus banni, son gérant peut réinviter le bot`); }
+      catch (e) { dire(e.message, true); ev.target.disabled = false; }
+    } }))));
 }
 function tableau(js) {
   const colonnes = { nom: ['Serveur', s => s.nom.toLowerCase()], membres: ['Membres', s => s.membres], gain: ['Gain', s => gain(s, js)?.n ?? -Infinity], arrivees: ['Arrivées', s => somme(s.arrivees, js)],
@@ -190,7 +210,7 @@ async function charger() {
   donnees = await api('admin');
   if (!donnees.serveurs.some(s => s.id === choisi)) choisi = '';
   $('choix').replaceChildren(el('option', { value: '', textContent: 'Tous les serveurs' }), ...donnees.serveurs.map(s => el('option', { value: s.id, textContent: s.nom })));
-  $('page').hidden = false; dessiner();
+  $('page').hidden = false; bannis(); dessiner();
 }
 $('choix').onchange = () => choisir($('choix').value);
 $('periodes').append(...Object.entries(PERIODES).map(([v, t]) => el('button', { value: v, textContent: t, onclick: () => { periode = v; dessiner(); } })));

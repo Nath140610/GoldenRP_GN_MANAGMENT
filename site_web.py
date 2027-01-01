@@ -334,6 +334,8 @@ class Site:
         serveurs, proprio = [], self.proprietaire(requete["uid"])
         for g in sorted(self.moteur.guilds, key=lambda g: g.name.lower()):
             lecture = not self.autorise(g, requete["uid"])
+            if self.moteur.ban(g.id):  # le bot est en train d'en partir
+                continue
             if lecture and not proprio:
                 continue
             c = self.moteur.base.conf(g.id)
@@ -357,8 +359,11 @@ class Site:
                             # En lecture seule, on n'envoie que les membres déjà placés.
                             if not m.bot and (not lecture or str(m.id) in places)],
                 "equipes": c.get("equipes", []), "codes": self.codes(c), "persos": self.persos(c)})
+        bannis = [{"nom": c["ban"]["nom"], "raison": c["ban"]["raison"], "le": c["ban"]["le"]}
+                  for c in self.moteur.base.donnees.values()
+                  if c.get("ban") and str(requete["uid"]) in c["ban"]["gerants"]]
         fixe = await asyncio.to_thread(self.bibliotheque)
-        return web.json_response({"serveurs": serveurs, "max": equipes.MAX_EQUIPES,
+        return web.json_response({"serveurs": serveurs, "bannis": bannis, "max": equipes.MAX_EQUIPES,
                                   "admin": self.admin(requete["uid"]),
                                   "en_ligne": self.en_ligne, "invitation": self.moteur.invitation,
                                   **fixe})
@@ -525,10 +530,13 @@ class Site:
     async def voir_rapport(self, requete):
         guild, membre = self.membre(requete)
         ouvert = bool(self.moteur.rapport_ouvert(guild))
+        numero = await self.moteur.matricule(guild, membre) if ouvert else None
+        questions = [{**q, "defaut": numero} if q["id"] == "matricule" and numero else q
+                     for q in papiers.RAPPORT]
         return web.json_response({
             "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
             "titre": "Rapport d'intervention", "texte": "", "ouvert": ouvert,
-            "questions": papiers.RAPPORT if ouvert else [], "derniere": None})
+            "questions": questions if ouvert else [], "derniere": None})
 
     async def deposer_rapport(self, requete):
         guild, membre = self.membre(requete)
@@ -713,6 +721,8 @@ class Site:
             base.visites({m.id for l in gerants.values() for m in l}, JOURS))
         serveurs = []
         for g in self.moteur.guilds:
+            if self.moteur.ban(g.id):
+                continue
             c, humains = base.conf(g.id), [m for m in g.members if not m.bot]
             presents = {str(m.id) for m in humains}
             arrivees = {}
@@ -732,12 +742,16 @@ class Site:
                 "insignes": len(c.get("persos", [])), "salon": salon.name if salon else None,
                 "annonces": bool(c.get("annonces")), "formulaires": len(c.get("formulaires", [])),
                 "numeros": c.get("numeros", {}),
+                "matricules": {"total": len(self.moteur.matricules), "souci": self.moteur.souci_matricules}
+                if self.moteur.salon_matricules(g) else None,
                 "modif": self.derniere(g, c), "pause": self.moteur.en_pause(g),
                 "mesures": mesures.get(g.id, {}), "arrivees": arrivees,
                 "gerants": self.gerants(g, c, gerants[g.id], visites),
                 "demandes": statuts.get(g.id, {}), "recues": recues.get(g.id, {})})
         serveurs.sort(key=lambda s: -s["membres"])
-        return web.json_response({"serveurs": serveurs,
+        bannis = [{"id": i, **{k: c["ban"][k] for k in ("nom", "raison", "le")}}
+                  for i, c in base.donnees.items() if c.get("ban")]
+        return web.json_response({"serveurs": serveurs, "bannis": sorted(bannis, key=lambda b: -b["le"]),
                                   "jour": datetime.now(timezone.utc).date().isoformat()})
 
     @staticmethod
@@ -758,7 +772,14 @@ class Site:
     async def administrer(self, requete):
         if not self.admin(requete["uid"]):
             raise web.HTTPNotFound()
-        ident, action = requete.match_info["id"], (await self.corps(requete)).get("action")
+        corps = await self.corps(requete)
+        ident, action = requete.match_info["id"], corps.get("action")
+        if action == "debannir":
+            if not self.moteur.ban(ident):
+                raise ValueError("Ce serveur n'est pas banni")
+            self.moteur.base.conf(ident).pop("ban")
+            await self.moteur.base.sauver(ident)
+            return web.json_response({})
         guild = self.moteur.get_guild(int(ident)) if ident.isdigit() else None
         if guild is None:
             raise ValueError("Le bot n'est plus sur ce serveur")
@@ -778,17 +799,38 @@ class Site:
             if not c.get("message"):
                 raise ValueError("Le message a été supprimé dans Discord, il faut le republier")
         elif action == "quitter":
+            await self.partir(guild)
+        elif action == "bannir":
+            raison = formulaires.paragraphe(str(corps.get("raison") or ""), 300)
+            if not raison:
+                raise ValueError("Écris la raison du bannissement")
+            # Une fois parti, le bot ne saura plus qui gère ce serveur : on le note maintenant.
+            gerants = {str(m.id) for m in guild.members if not m.bot and self.autorise(guild, m.id)}
+            if guild.owner:
+                gerants.add(str(guild.owner.id))
+            c["ban"] = {"raison": raison, "le": int(time.time()), "nom": guild.name,
+                        "gerants": sorted(gerants)}
             try:
-                await guild.leave()
-                for _ in range(20):  # Discord confirme le départ un instant plus tard
-                    if not self.moteur.get_guild(guild.id):
-                        break
-                    await asyncio.sleep(.2)
-            except discord.HTTPException as e:
-                raise ValueError(f"Discord a refusé : {e.text or e.status}")
+                await self.moteur.base.sauver(guild.id)
+                await self.partir(guild)
+            except Exception:
+                c.pop("ban")  # le bot est toujours là : rien ne change
+                await self.moteur.base.sauver(guild.id)
+                raise
+            self.moteur.surveiller(guild)
         else:
             raise ValueError("Format inattendu")
         return web.json_response({})
+
+    async def partir(self, guild):
+        try:
+            await guild.leave()
+        except discord.HTTPException as e:
+            raise ValueError(f"Discord a refusé : {e.text or e.status}")
+        for _ in range(20):  # Discord confirme le départ un instant plus tard
+            if not self.moteur.get_guild(guild.id):
+                break
+            await asyncio.sleep(.2)
 
     async def essai_insigne(self, requete):
         corps = await self.corps(requete)

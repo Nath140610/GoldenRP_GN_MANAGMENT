@@ -392,7 +392,7 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, nom_serveu
     def filet(y, c=FILET, ep=2):
         d.rectangle((x * E, y * E, dr * E, y * E + ep), fill=c)
 
-    ecrire(d, (x, entete + 50), "Contrevenant", 29, SECOND, gras=False)
+    ecrire(d, (x, entete + 50), "Personne sanctionnée", 29, SECOND, gras=False)
     for i, l in enumerate(nom):
         ecrire(d, (x, entete + 102 + i * 62), l, gros, ENCRE)
     ecrire(d, (dr, entete + 50), "Amende", 29, SECOND, "rm", False)

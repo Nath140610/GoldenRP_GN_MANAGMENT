@@ -26,7 +26,7 @@ RAPPORT = [
     {"id": "date", "type": "date", "titre": "Date", "requis": True},
     {"id": "heure", "type": "heure", "titre": "Heure", "requis": True},
     {"id": "matricule", "type": "court", "titre": "Ton matricule", "requis": True, "max": 20},
-    {"id": "contrevenant", "type": "court", "titre": "Contrevenant", "requis": True, "max": 60},
+    {"id": "contrevenant", "type": "court", "titre": "Nom de la personne sanctionnée", "requis": True, "max": 60},
     {"id": "amende", "type": "nombre", "titre": "Montant de l'amende, en euros", "requis": False,
      "max": 999999999},
     {"id": "lieu", "type": "court", "titre": "Lieu", "requis": False, "max": 80},
@@ -63,6 +63,15 @@ def jour_heure(brut):
     except ValueError:
         raise ValueError("Choisis une heure")
     return jour, heure
+
+
+def matricule(texte):
+    """Le matricule écrit dans un message, ou None s'il n'y en a pas un seul de clair."""
+    texte = re.sub(r"<[^>]*>|https?://\S+", " ", texte)  # mentions, emojis et liens
+    trouves = set(re.findall(r"matric\w*[^\d\n]{0,12}([0-9]{1,8})(?![0-9])", texte, re.I))
+    if not trouves and len(texte) <= 80:
+        trouves = set(re.findall(r"(?<![0-9])[0-9]{1,8}(?![0-9])", texte))
+    return trouves.pop() if len(trouves) == 1 else None
 
 
 def depuis_discord(saisie):

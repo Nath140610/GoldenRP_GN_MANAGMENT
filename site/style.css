@@ -37,7 +37,8 @@ select.champ option { background: var(--carte); }
 .attente > :not(header), .aucun > :not(header, #rien) { visibility: hidden; }
 .editeur #rien { display: none; }
 .aucun #rien { display: block; position: fixed; inset: 30vh 24px auto; text-align: center; }
-#rien p { margin: 8px 0 24px; color: var(--second); }
+#rien p { margin: 8px auto 24px; max-width: 560px; color: var(--second); white-space: pre-line; overflow-wrap: anywhere; }
+#l-ban div + div { margin-top: 20px; } #l-ban p { margin: 4px 0 0; color: var(--second); white-space: pre-line; overflow-wrap: anywhere; }
 header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 20px 0 16px; background: var(--panneau); border-bottom: 1px solid var(--filet); min-width: 0; }
 header > img { width: 36px; height: 36px; border-radius: 10px; }
 header h1, #serveur { font-size: 18px; font-weight: 600; white-space: nowrap; }

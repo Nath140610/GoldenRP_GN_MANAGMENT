@@ -575,7 +575,20 @@ async function lancer() {
   for (const s of etat.serveurs) { s.autre = s.lecture; s.lecture ||= s.pause; }
   $('inviter').href = $('inviter2').href = etat.invitation;
   document.body.classList.remove('attente');
-  if (!etat.serveurs.length) { document.body.classList.add('aucun'); return dire(''); }
+  const phrase = b => `Le ${new Date(b.le * 1000).toLocaleDateString('fr-FR', { dateStyle: 'long' })}, le créateur du bot l'a banni de ce serveur.\nRaison : ${b.raison}`;
+  if (!etat.serveurs.length) {
+    const b = etat.bannis, un = b.length === 1;
+    if (b.length) {
+      $('t-rien').textContent = un ? `Le bot est banni de ${b[0].nom}` : 'Le bot est banni de tes serveurs';
+      $('p-rien').textContent = b.map(x => (un ? '' : x.nom + '\n') + phrase(x)).join('\n\n');
+      $('inviter').hidden = $('inviter2').hidden = true;
+    }
+    document.body.classList.add('aucun'); return dire('');
+  }
+  if (etat.bannis.length) {
+    $('l-ban').replaceChildren(...etat.bannis.map(b => el('div', {}, el('b', { textContent: b.nom }), el('p', { textContent: phrase(b) }))));
+    setTimeout(() => $('d-ban').showModal()); // après les fenêtres ouvertes par le serveur choisi
+  }
   if (etat.serveurs.length > 1) {
     $('titre').hidden = true; $('serveur').hidden = false;
     const choix = s => el('option', { value: s.id, textContent: s.nom });

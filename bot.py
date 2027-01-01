@@ -31,6 +31,9 @@ DOSSIER = Path(__file__).parent
 FICHIER_ENV = DOSSIER / ".env"
 PORTAIL = "https://discord.com/developers/applications"
 DELAI_ANNONCE = 60  # le temps de corriger une erreur avant l'annonce
+# Salon où les membres de « Gendarme national golden rp » écrivent leur matricule. Un identifiant
+# de salon est unique dans Discord : les autres serveurs ne sont donc pas concernés.
+SALON_MATRICULES = 1588190848540086406
 MUET = discord.AllowedMentions.none()
 
 
@@ -171,6 +174,10 @@ class Bot(discord.Client):
         self.verrous = {}
         self.rapports = {}  # dernier rapport de chaque membre, contre les envois en rafale
         self.brouillons = {}  # rapports refusés, pour les corriger sans tout réécrire
+        self.matricules = {}  # membre -> matricule, relu dans le salon
+        self.dernier_lu = None
+        self.souci_matricules = None
+        self.verrou_matricules = asyncio.Lock()
         self.limite = asyncio.Semaphore(8)
         self.base = base
         self.site = None  # posé par principal()
@@ -193,7 +200,10 @@ class Bot(discord.Client):
         print(f"Connecté : {self.user} sur {pluriel(len(self.guilds), 'serveur')}.")
         print(f"Pour l'inviter : {self.invitation}")
         print(f"Pour organiser les équipes : {self.site.adresse}", flush=True)
-        for g in self.guilds:
+        for g in list(self.guilds):
+            if self.ban(g.id):  # réinvité pendant que le bot était arrêté
+                await self.refuser(g)
+                continue
             self.programmer(g)
             self.surveiller(g)  # une annonce restée en attente avant un redémarrage
         if not self.releve:
@@ -212,6 +222,7 @@ class Bot(discord.Client):
                 await self.base.oublier_visites(90)
             except Exception as e:  # une panne de la base ne doit pas arrêter le relevé
                 print(f"Statistiques non enregistrées : {type(e).__name__} {e}")
+            await self.lire_matricules(tout=True)  # reprend aussi les messages modifiés ou supprimés
             await asyncio.sleep(3600)
 
     async def close(self):
@@ -221,7 +232,67 @@ class Bot(discord.Client):
 
     def en_pause(self, guild):
         """Le propriétaire du bot a suspendu ce serveur depuis la page d'administration."""
-        return bool(self.base.conf(guild.id).get("pause"))
+        c = self.base.conf(guild.id)
+        return bool(c.get("pause") or c.get("ban"))
+
+    # Serveurs bannis : le bot en part, et repart aussitôt si on le réinvite.
+
+    def ban(self, guild_id):
+        return self.base.donnees.get(str(guild_id), {}).get("ban")
+
+    async def refuser(self, guild):
+        try:
+            await guild.leave()
+        except discord.HTTPException as e:
+            print(f"Impossible de quitter un serveur banni : {e}")
+
+    async def on_guild_join(self, guild):
+        if self.ban(guild.id):
+            await self.refuser(guild)
+
+    # Matricules : chacun écrit le sien dans un salon, son dernier message compte.
+
+    def salon_matricules(self, guild):
+        return guild.get_channel(SALON_MATRICULES)
+
+    async def lire_matricules(self, tout=False):
+        salon = next((s for s in map(self.salon_matricules, self.guilds) if s), None)
+        if not salon:
+            return
+        async with self.verrou_matricules:
+            tout = tout or self.dernier_lu is None
+            try:
+                options = {"limit": 3000} if tout else {
+                    "limit": 200, "after": discord.Object(self.dernier_lu)}
+                messages = [m async for m in salon.history(**options)]
+            except (discord.HTTPException, AttributeError, OSError) as e:
+                self.souci_matricules = "Le bot n'a pas accès au salon des matricules"
+                print(f"Matricules non lus : {type(e).__name__} {e}")
+                return
+            messages = sorted((m for m in messages if not m.author.bot), key=lambda m: m.id)
+            lus = {} if tout else dict(self.matricules)
+            for m in messages:
+                numero = papiers.matricule(m.content)
+                if numero:
+                    lus[m.author.id] = numero
+            if tout:
+                # Sans l'autorisation du portail, Discord envoie les messages sans leur texte.
+                self.souci_matricules = ("Discord cache le texte des messages : active « Message "
+                                         "Content Intent » dans le portail du bot"
+                                         if messages and not any(m.content for m in messages) else None)
+            if messages:
+                self.dernier_lu = max(messages[-1].id, self.dernier_lu or 0)
+            self.matricules = lus
+
+    async def matricule(self, guild, membre):
+        """Le matricule de ce membre, ou None. Ne fait jamais attendre plus d'une seconde et demie."""
+        if not self.salon_matricules(guild):
+            return None
+        try:
+            await asyncio.wait_for(self.lire_matricules(), 1.5)
+        except asyncio.TimeoutError:
+            pass  # on garde ce qui est déjà connu : Discord n'attend que trois secondes
+        return self.matricules.get(membre.id)
 
     async def image(self, asset):
         """Télécharge un avatar ; l'URL change avec l'image, donc le cache reste juste."""
@@ -521,8 +592,9 @@ class Bot(discord.Client):
             await inter.response.send_message(view=vue_equipe(inter.guild), ephemeral=True)
         elif action == "gn:rapport":
             if self.rapport_ouvert(inter.guild):
-                await inter.response.send_modal(
-                    FenetreRapport(self.brouillons.get((inter.guild.id, inter.user.id), {})))
+                numero = await self.matricule(inter.guild, inter.user)
+                await inter.response.send_modal(FenetreRapport(
+                    {"matricule": numero, **self.brouillons.get((inter.guild.id, inter.user.id), {})}))
             else:
                 await inter.response.send_message("Les rapports sont fermés pour le moment.",
                                                   ephemeral=True)
@@ -548,7 +620,7 @@ class FenetreRapport(ui.Modal):
         for cle, nom, aide, requis, maxi, long in (
                 ("quand", "Date et heure", None, True, 30, False),
                 ("matricule", "Ton matricule", None, True, 20, False),
-                ("contrevenant", "Contrevenant", None, True, 60, False),
+                ("contrevenant", "Nom de la personne sanctionnée", None, True, 60, False),
                 ("amende", "Montant de l'amende", "Laisse vide s'il n'y en a pas", False, 15, False),
                 ("faits", "Lieu et faits", "Facultatif", False, 900, True)):
             defaut = brouillon.get(cle) or (
@@ -657,7 +729,7 @@ async def envoyer_fiche(inter, membre):
     png = await asyncio.to_thread(
         rendu.carte, membre.display_name, equipe.nom if equipe else "Sans équipe",
         equipe.insigne if equipe else None, rendu.propre(chef.nom) if chef else "Personne",
-        str(membre.id)[-6:], arrivee, await client.image(membre.display_avatar),
+        await client.matricule(inter.guild, membre) or str(membre.id)[-6:], arrivee, await client.image(membre.display_avatar),
         inter.guild.name, await client.image(inter.guild.icon))
     texte = [membre.mention]
     if chef and chef.membres:

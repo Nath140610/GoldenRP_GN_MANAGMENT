@@ -88,7 +88,7 @@ Dans **Formulaires**, l'onglet **Mandats** permet au staff de remplir un mandat 
 arrêt, amener, recherche). Le papier se dessine en direct, puis le bot l'envoie dans le salon choisi.
 
 L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir sans quitter
-Discord : date, heure, matricule, contrevenant, amende. Le bouton « Par le site » dépanne quand Render a
+Discord : date, heure, matricule, personne sanctionnée, amende. Le bouton « Par le site » dépanne quand Render a
 endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en image dans le salon choisi par le staff.
 
 ## Administration
@@ -107,3 +107,13 @@ jour à partir de l'installation de cette version : Discord ne donne pas l'histo
 ## Polices
 
 [Barlow](https://github.com/jpt/barlow) et Noto Sans, sous licence SIL Open Font (`polices/`).
+
+## Serveurs bannis et matricules
+
+Depuis la page d'administration, le propriétaire du bot peut bannir un serveur en écrivant une raison : le
+bot le quitte, repart si on le réinvite, et les gérants voient la raison sur le site. « Débannir » annule tout,
+les équipes sont gardées.
+
+Le matricule du rapport se remplit tout seul à partir du salon `SALON_MATRICULES` de `bot.py` : le dernier
+message de chacun contenant un seul nombre compte. Il faut activer « Message Content Intent » dans le portail
+Discord, onglet Bot, et que le bot puisse lire ce salon et son historique.

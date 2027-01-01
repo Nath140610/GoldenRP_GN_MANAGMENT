@@ -13,7 +13,7 @@ function champ(q, n) {
     el('input', { id, name: q.id, required: q.requis, className: 'champ petit', ...special }));
   if (q.type === 'court' || q.type === 'long') return el('div', { className: 'question' },
     el('label', { htmlFor: id }, ...intitule.filter(Boolean)),
-    el(q.type === 'long' ? 'textarea' : 'input', { id, name: q.id, maxLength: max, required: q.requis, className: 'champ', autocomplete: 'off' }));
+    el(q.type === 'long' ? 'textarea' : 'input', { id, name: q.id, maxLength: max, required: q.requis, value: q.defaut || '', className: 'champ', autocomplete: 'off' }));
   const unique = q.type === 'choix';
   return el('fieldset', { className: 'question' }, el('legend', {}, ...intitule.filter(Boolean)),
     !unique && el('p', { className: 'indice', textContent: 'Plusieurs réponses possibles' }),
