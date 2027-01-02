@@ -92,7 +92,9 @@ que par ceux qui ont « Gérer le serveur » sur ce serveur.
 
 La page prévient la personne de ne pas la quitter. À partir de sa première réponse, le nombre de sorties (autre onglet,
 autre application) et leur durée sont montrés au staff avec la demande. C'est un indice, pas une preuve : un deuxième
-appareil ne se voit pas. Une case du formulaire coupe ce suivi.
+appareil ne se voit pas. Une capture d'écran faite au clavier sur ordinateur, ou du texte de la page sélectionné, affiche
+« Suspicion de triche » au staff, sur le site et dans le message d'alerte. Les captures faites sur téléphone sont
+invisibles pour un site. Une case du formulaire coupe ce suivi.
 
 L'onglet **Message groupé** réunit plusieurs formulaires dans un seul message Discord, avec un bouton pour chacun. Il
 se met à jour quand un formulaire change de nom, ferme ou est supprimé.

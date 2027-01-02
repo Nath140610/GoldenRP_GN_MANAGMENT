@@ -541,14 +541,15 @@ class Bot(discord.Client):
             except discord.HTTPException:
                 pass  # déjà supprimé
 
-    async def signaler_demande(self, guild, f, membre):
+    async def signaler_demande(self, guild, f, membre, suspect=""):
         """Prévient le staff, sans montrer les réponses dans Discord."""
         salon = guild.get_channel(f.get("alerte") or 0)
         if not salon:
             return
         try:
             await salon.send(view=page(
-                ui.TextDisplay(f"**Nouvelle demande : {f['titre']}**\nDe {membre.mention}"),
+                ui.TextDisplay(f"**Nouvelle demande : {f['titre']}**\nDe {membre.mention}"
+                               + (f"\n**Suspicion de triche** : {suspect}" if suspect else "")),
                 ui.ActionRow(ui.Button(label="Voir la demande",
                                        url=f"{self.site.url}/formulaires"
                                            f"{self.site.suffixe(self.service, serveur=guild.id)}"))))

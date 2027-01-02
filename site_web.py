@@ -703,11 +703,12 @@ class Site:
         d = await self.moteur.base.derniere(guild.id, f["id"], membre.id)
         if d and d["statut"] != "attente" and time.time() - d["cree"] < 600:
             raise ValueError("Attends dix minutes entre deux demandes")
+        sorties = formulaires.sorties(corps.get("sorties")) if f.get("surveiller", True) else None
         await self.moteur.base.deposer(guild.id, f["id"], membre.id, {
             "titre": f["titre"], "nom": membre.display_name, "reponses": reponses,
             "connecte": connecte,
-            "sorties": formulaires.sorties(corps.get("sorties")) if f.get("surveiller", True) else None})
-        await self.moteur.signaler_demande(guild, f, membre)
+            "sorties": sorties})
+        await self.moteur.signaler_demande(guild, f, membre, formulaires.suspect(sorties))
         return web.json_response({})
 
     # ------------------------------------------------------------ rapports et mandats

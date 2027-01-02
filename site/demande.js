@@ -5,28 +5,61 @@ const message = (titre, texte, ...suite) => el('section', { className: 'message'
 
 // Compte les sorties de page (autre onglet, autre application) à partir de la première réponse : avant,
 // on peut aller chercher son pseudo. Gardé dans l'onglet pour qu'un rechargement ne remette pas à zéro.
+// Les captures et les textes sélectionnés comptent dès l'ouverture, questions comprises.
 function guetterSorties(form, avis) {
   const place = 'sorties:' + chemin;
   let s;
   try { s = JSON.parse(sessionStorage.getItem(place)); } catch {}
-  s = s || { debut: false, fois: 0, secondes: 0, parti: 0 };
+  s = { debut: false, fois: 0, secondes: 0, parti: 0, captures: 0, selections: 0, ...s };
   const noter = () => { try { sessionStorage.setItem(place, JSON.stringify(s)); } catch {} };
   const revenir = () => {
     const absent = s.parti ? Math.round((Date.now() - s.parti) / 1000) : 0;
     s.parti = 0;
     if (absent >= 2) { s.fois++; s.secondes += absent; } // moins : un rechargement ou un faux mouvement
     noter();
-    if (s.fois) { avis.textContent = `Tu as quitté la page ${s.fois} fois, le staff le verra. Reste ici jusqu'à l'envoi.`; avis.classList.add('vu'); }
+    dire();
+  };
+  const dire = () => {
+    const vu = [s.fois && `quitté la page ${s.fois} fois`, s.captures && `fait ${s.captures} capture${s.captures > 1 ? 's' : ''} d'écran`,
+      s.selections && `sélectionné du texte ${s.selections} fois`].filter(Boolean);
+    if (!vu.length) return;
+    const fin = vu.pop();
+    avis.textContent = `Tu as ${vu.length ? vu.join(', ') + ' et ' : ''}${fin}, le staff le verra. Reste ici jusqu'à l'envoi.`; avis.classList.add('vu');
   };
   const suivre = () => {
     if (!form.isConnected) return document.removeEventListener('visibilitychange', suivre);
     if (!document.hidden) return revenir();
     if (s.debut) { s.parti = Date.now(); noter(); }
   };
+  // Le navigateur ne dit jamais qu'une capture a lieu : on reconnaît les touches qui la déclenchent.
+  // Windows + Maj + S n'arrive pas jusqu'à la page, mais l'outil lui prend la main juste après Windows + Maj.
+  let derniere = 0, raccourci = 0, attente, choisi = '';
+  const capture = () => { if (Date.now() - derniere < 1500) return; derniere = Date.now(); s.captures++; noter(); dire(); };
+  const touche = ev => {
+    if (ev.key === 'PrintScreen') return capture();
+    if (ev.type !== 'keydown' || !ev.shiftKey || !ev.metaKey) return;
+    if (/^Digit[3-6]$/.test(ev.code) || ev.key.toLowerCase() === 's') return capture();
+    raccourci = /^(Shift|Meta|OS)$/.test(ev.key) ? Date.now() : 0; // une autre touche : c'est un autre raccourci
+  };
+  const perdu = () => { if (Date.now() - raccourci < 1500) capture(); raccourci = 0; };
+  // Un texte de la page, pas celui que la personne écrit. Trois lettres ou moins : un doigt maladroit.
+  const selection = () => {
+    clearTimeout(attente);
+    attente = setTimeout(() => {
+      const a = document.activeElement, t = a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'radio' && a.type !== 'checkbox' ? '' : String(getSelection()).trim();
+      if (t.length < 4) { choisi = ''; return; }
+      // Agrandir ou réduire la même sélection ne compte qu'une fois.
+      if (!choisi || !(t.includes(choisi) || choisi.includes(t))) { s.selections++; noter(); dire(); }
+      choisi = t;
+    }, 500);
+  };
+  const ecoutes = [[document, 'keydown', touche], [document, 'keyup', touche], [window, 'blur', perdu], [document, 'selectionchange', selection]];
+  ecoutes.forEach(([n, nom, f]) => n.addEventListener(nom, f));
   document.addEventListener('visibilitychange', suivre);
   form.addEventListener('input', ev => { if (ev.target.id !== 'pseudo' && !s.debut) { s.debut = true; noter(); } });
   revenir();
-  return { bilan: () => ({ fois: s.fois, secondes: s.secondes }), oublier: () => {
+  return { bilan: () => ({ fois: s.fois, secondes: s.secondes, captures: s.captures, selections: s.selections }), oublier: () => {
+    clearTimeout(attente); ecoutes.forEach(([n, nom, f]) => n.removeEventListener(nom, f));
     document.removeEventListener('visibilitychange', suivre);
     try { sessionStorage.removeItem(place); } catch {}
   } };
@@ -38,7 +71,7 @@ function formulaire(f) {
   const pseudo = !f.membre && el('div', { className: 'question' }, el('label', { htmlFor: 'pseudo', textContent: 'Ton pseudo Discord' }),
     el('p', { className: 'indice', id: 'aide-pseudo', textContent: 'La réponse du staff arrivera en message privé sur ce compte.' }),
     el('input', { id: 'pseudo', name: 'pseudo', className: 'champ', required: true, maxLength: 100, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, 'aria-describedby': 'aide-pseudo' }));
-  const avis = f.surveiller && el('p', { className: 'avis', role: 'status', textContent: "Dès ta première réponse, reste sur cette page. Si tu la quittes, le staff le verra et tu auras moins de chances d'être pris." });
+  const avis = f.surveiller && el('p', { className: 'avis', role: 'status', textContent: "Reste sur cette page, sans capture d'écran ni texte sélectionné. Sinon le staff le verra et tu auras moins de chances d'être pris." });
   const form = el('form', {}, avis, pseudo, ...f.questions.flatMap((q, i) => [q.section && el('h2', { className: 'partie', textContent: q.section }), champ(q, i + 1)]), erreur, bouton);
   const suivi = avis && guetterSorties(form, avis);
   form.onsubmit = async ev => {

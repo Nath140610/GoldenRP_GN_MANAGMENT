@@ -125,11 +125,21 @@ def chercher_membre(membres, pseudo):
 
 
 def sorties(brut):
-    """Combien de fois la page a été quittée, et combien de secondes en tout. C'est le navigateur
-    qui le dit : un indice pour le staff, pas une preuve."""
+    """Combien de fois la page a été quittée, et combien de secondes en tout, puis les captures d'écran
+    et les textes sélectionnés. C'est le navigateur qui le dit : un indice pour le staff, pas une preuve."""
     if not isinstance(brut, dict) or not all(type(brut.get(k)) is int for k in ("fois", "secondes")):
         return None
-    return {"fois": min(max(brut["fois"], 0), 999), "secondes": min(max(brut["secondes"], 0), 86400)}
+    return {"fois": min(max(brut["fois"], 0), 999), "secondes": min(max(brut["secondes"], 0), 86400),
+            **{k: min(max(brut[k], 0), 999) if type(brut.get(k)) is int else 0 for k in ("captures", "selections")}}
+
+
+def suspect(s):
+    """« 2 captures d'écran et 1 texte sélectionné », ou rien."""
+    if not s:
+        return ""
+    c, t = s.get("captures", 0), s.get("selections", 0)
+    return " et ".join([f"{c} capture{'s' if c > 1 else ''} d'écran"] * bool(c)
+                       + [f"{t} texte{'s' if t > 1 else ''} sélectionné{'s' if t > 1 else ''}"] * bool(t))
 
 
 def repondre(formulaire, brut):

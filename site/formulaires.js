@@ -36,7 +36,7 @@ function listeDemandes(choisie) {
     })),
     ...demandes.map(d => {
       const b = el('button', { className: 'ligne', onclick: () => listeDemandes(d) },
-        el('img', { src: d.avatar || LOGO, alt: '' }), el('span', {}, el('b', { textContent: d.nom }), el('small', { textContent: `${d.titre}, ${quand(d.cree)}` })));
+        el('img', { src: d.avatar || LOGO, alt: '' }), el('span', {}, el('b', { textContent: d.nom }), el('small', { textContent: `${d.titre}, ${quand(d.cree)}` }), suspect(d.sorties || {}) && el('small', { className: 'louche', textContent: 'Suspicion de triche' })));
       b.setAttribute('aria-pressed', d === choisie); return b;
     }));
   if (!demandes.length) $('volet').append(el('p', { className: 'vide', textContent: { attente: 'Aucune demande à traiter', acceptee: 'Aucune demande acceptée', refusee: 'Aucune demande refusée' }[statut] }));
@@ -44,6 +44,8 @@ function listeDemandes(choisie) {
   choisie ? voirDemande(choisie) : $('detail').replaceChildren();
   if (choisie && innerWidth <= 860) $('detail').scrollIntoView({ block: 'start' });
 }
+// « 2 captures d'écran et 1 texte sélectionné », ou rien. Les anciennes demandes n'ont pas ces compteurs.
+const suspect = ({ captures: c, selections: t } = {}) => [c && `${c} capture${c > 1 ? 's' : ''} d'écran`, t && `${t} texte${t > 1 ? 's' : ''} sélectionné${t > 1 ? 's' : ''}`].filter(Boolean).join(' et ');
 const duree = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
 function voirDemande(d) {
   const reponse = r => !r.length ? el('p', { className: 'sans', textContent: 'Pas de réponse' })
@@ -63,6 +65,8 @@ function voirDemande(d) {
     el('div', { className: 'personne' }, el('img', { src: d.avatar || LOGO, alt: '' }),
       el('div', {}, el('h2', { textContent: d.nom }), el('p', { textContent: `${d.parti ? "N'est plus sur le serveur" : d.pseudo}. ${d.titre}, le ${quand(d.cree)}` }),
         d.connecte === false && el('p', { textContent: "Envoyée sans connexion : le pseudo a été écrit à la main, il n'est pas vérifié." }))),
+    suspect(d.sorties || {}) && el('div', { className: 'avis vu triche' }, el('b', { textContent: 'Suspicion de triche' }),
+      el('p', { textContent: `${suspect(d.sorties)} pendant la demande. C'est un indice, pas une preuve.` })) || '',
     d.sorties && el('p', { className: 'avis' + (d.sorties.fois ? ' vu' : ''), textContent: d.sorties.fois ? `A quitté la page ${d.sorties.fois} fois pendant ses réponses, ${duree(d.sorties.secondes)} en tout.` : "N'a pas quitté la page pendant ses réponses." }) || '',
     el('dl', {}, ...d.reponses.flatMap(r => [el('dt', { textContent: r.question }), el('dd', {}, reponse(r.reponse))])),
     d.statut === 'attente'
@@ -124,7 +128,7 @@ function editer() {
       el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-texte', textContent: 'Présentation' }), texte),
       el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-style', textContent: 'Style du bouton et de la page' }), style),
       el('label', { className: 'coche' }, ouvert, el('span', { textContent: 'Les membres peuvent répondre' })),
-      el('label', { className: 'coche' }, surveiller, el('span', { textContent: 'Signaler au staff si la personne quitte la page' }))),
+      el('label', { className: 'coche' }, surveiller, el('span', { textContent: "Signaler au staff les sorties de page, les captures d'écran et le texte sélectionné" }))),
     el('h3', { textContent: 'Questions' }), el('div', { id: 'questions' }),
     el('button', { className: 'btn', textContent: 'Ajouter une question', onclick: () => {
       if (f.questions.length >= 20) return dire('20 questions au maximum', true);
