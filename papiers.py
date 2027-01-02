@@ -92,6 +92,13 @@ def depuis_discord(saisie):
     return r
 
 
+def vers_discord(r):
+    """L'inverse : un rapport déjà vérifié, prêt à être corrigé dans la fenêtre Discord."""
+    return {"quand": f"{date.fromisoformat(r['date']):%d/%m/%Y} {r['heure']}", "matricule": r["matricule"],
+            "contrevenant": r["contrevenant"], "amende": str(r["amende"] or ""),
+            "faits": "\n".join(x for x in (r["lieu"], r["faits"]) if x)[:900]}
+
+
 def valider_rapport(brut):
     if not isinstance(brut, dict):
         raise ValueError("Format inattendu")

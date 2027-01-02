@@ -606,17 +606,24 @@ function ouvrirBots(bot) {
 }
 function choisirLieu(bot) {
   const la = g && bot.serveurs.find(s => s.id === g.id), lieux = [];
-  const lieu = (titre, detail, action) => lieux.push(el('button', { className: 'choix-bot', onclick: action },
+  const lien = serveur => bot.invitation + (serveur ? `&guild_id=${serveur}&disable_guild_select=true` : '');
+  // Un vrai lien et pas window.open : sur téléphone, le navigateur intégré de Discord bloque les nouvelles fenêtres.
+  const tel = matchMedia('(pointer: coarse)').matches;
+  const lieu = (titre, detail, action, href) => lieux.push(el(href ? 'a' : 'button', { className: 'choix-bot', onclick: action, ...(href && { href, rel: 'noopener', target: tel ? '_self' : '_blank' }) },
     el('span', {}, el('b', { textContent: titre }), el('small', { textContent: detail }))));
   if (la) lieu(g.nom, 'Le bot y est déjà, ouvrir ses équipes', () => quitterVers(bot.code, g.id));
-  else if (g && !g.autre) lieu(`Sur ${g.nom}`, 'Le serveur affiché en ce moment', () => inviter(bot, g.id));
-  lieu(g ? 'Sur un autre serveur' : 'Choisir un serveur', 'Tu le choisis dans la fenêtre de Discord', () => inviter(bot));
+  else if (g && !g.autre) lieu(`Sur ${g.nom}`, 'Le serveur affiché en ce moment', () => guetter(bot, lien(g.id)), lien(g.id));
+  lieu(g ? 'Sur un autre serveur' : 'Choisir un serveur', 'Tu le choisis dans la fenêtre de Discord', () => guetter(bot, lien()), lien());
   $('l-bots').replaceChildren(...lieux);
 }
-function inviter(bot, serveur) {
+function guetter(bot, lien) {
   const avant = new Set(bot.serveurs.map(s => s.id));
-  open(bot.invitation + (serveur ? `&guild_id=${serveur}&disable_guild_select=true` : ''), '_blank', 'noopener');
-  $('n-bots').textContent = 'Termine dans la fenêtre de Discord, cette page suivra toute seule.';
+  const copier = el('button', { className: 'btn', textContent: 'Copier le lien', onclick: async () => {
+    try { await navigator.clipboard.writeText(lien); copier.textContent = 'Lien copié'; }
+    catch { copier.replaceWith(el('input', { className: 'champ', readOnly: true, value: lien, onfocus: ev => ev.target.select() })); }
+  } });
+  $('n-bots').replaceChildren('Termine dans la fenêtre de Discord, cette page suivra toute seule.', el('br'),
+    "Rien ne s'ouvre ? Copie le lien et colle-le dans ton navigateur.", copier);
   finVeille();
   const fin = Date.now() + 10 * 60e3;
   veille = setInterval(async () => {
@@ -627,6 +634,8 @@ function inviter(bot, serveur) {
   }, 3000);
 }
 $('d-bots').addEventListener('close', finVeille);
+// Sur téléphone, on revient de Discord avec « retour » : la page gardée en mémoire serait périmée.
+addEventListener('pageshow', ev => { if (ev.persisted) location.reload(); });
 $('bots-retour').onclick = () => ouvrirBots();
 async function lancer() {
   try {

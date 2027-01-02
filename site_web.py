@@ -617,9 +617,9 @@ class Site:
 
     async def deposer_rapport(self, requete):
         guild, membre = self.membre(requete)
-        image = await self.moteur.deposer_rapport(
+        image, _, prive = await self.moteur.deposer_rapport(
             guild, membre, (await self.corps(requete)).get("reponses"))
-        return web.json_response({"image": en_base64(image)})
+        return web.json_response({"image": en_base64(image), "prive": prive})
 
     def salon_ouvert(self, guild, ident):
         salon = self.salon(guild, str(ident or ""))

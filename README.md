@@ -103,6 +103,8 @@ arrêt, amener, recherche). Le papier se dessine en direct, puis le bot l'envoie
 L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir sans quitter
 Discord : date, heure, matricule, personne sanctionnée, amende. Le bouton « Par le site » dépanne quand Render a
 endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en image dans le salon choisi par le staff.
+L'auteur reçoit une copie en message privé, avec un bouton pour supprimer son rapport s'il s'est trompé, puis un autre
+pour le refaire. Si ses messages privés sont fermés, le bouton apparaît dans la réponse du bot, visible par lui seul.
 
 ## Administration
 

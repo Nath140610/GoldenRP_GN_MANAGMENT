@@ -7,6 +7,7 @@
 En ligne, tout se règle par variables d'environnement : voir README.md.
 """
 import asyncio
+import io
 import json
 import os
 import signal
@@ -181,7 +182,8 @@ class Bot(discord.Client):
         self.releve = None
         self.verrous = {}
         self.rapports = {}  # dernier rapport de chaque membre, contre les envois en rafale
-        self.brouillons = {}  # rapports refusés, pour les corriger sans tout réécrire
+        self.brouillons = {}  # rapports refusés ou supprimés, pour les corriger sans tout réécrire
+        self.deposes = {}  # message -> contenu des derniers rapports, si leur auteur veut en refaire un
         self.matricules = {}  # membre -> matricule, relu dans le salon
         self.dernier_lu = None
         self.souci_matricules = None
@@ -509,13 +511,13 @@ class Bot(discord.Client):
         async with self.verrous.setdefault((genre, guild.id), asyncio.Lock()):
             image = await asyncio.to_thread(dessin, self.numero(guild, genre))
             octets, nom = image.getvalue(), f"{genre}.{'jpg' if genre == 'mandat' else 'png'}"
-            await salon.send(file=discord.File(image, nom), view=page(
+            message = await salon.send(file=discord.File(image, nom), view=page(
                 ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}", description=titre[:256])),
                 *suite))
             numeros = self.base.conf(guild.id).setdefault("numeros", {})
             numeros[genre] = numeros.get(genre, 0) + 1
             await self.base.sauver(guild.id)
-            return octets
+            return octets, message.id
 
     async def envoyer_mandat(self, guild, salon, m):
         icone = await self.image(guild.icon)
@@ -528,7 +530,8 @@ class Bot(discord.Client):
         return r if r and not self.en_pause(guild) else None
 
     async def deposer_rapport(self, guild, membre, brut):
-        """Vérifie et poste un rapport, venu de Discord ou du site. Renvoie l'image."""
+        """Vérifie et poste un rapport, venu de Discord ou du site, puis donne à son auteur de quoi
+        le supprimer. Renvoie l'image, l'adresse du message et si le message privé est arrivé."""
         reglage = self.rapport_ouvert(guild)
         if not reglage:
             raise ValueError("Les rapports sont fermés pour le moment")
@@ -543,12 +546,56 @@ class Bot(discord.Client):
         self.rapports[qui] = avant
         try:
             async with self.site.dessins:
-                return await self.envoyer_rapport(guild, salon, membre, r)
+                octets, message = await self.envoyer_rapport(guild, salon, membre, r)
         except Exception as e:
             self.rapports.pop(qui, None)  # rien n'est parti : la personne peut réessayer
             if isinstance(e, discord.HTTPException):
                 raise ValueError("Discord a refusé l'envoi dans le salon des rapports, préviens le staff")
             raise
+        adresse = f"{guild.id}:{salon.id}:{message}"
+        garder(self.deposes, message, papiers.vers_discord(r))
+        try:
+            await membre.send(file=discord.File(io.BytesIO(octets), "rapport.png"),
+                              view=vue_rapport(adresse, f"## Rapport envoyé\nSur {guild.name}"))
+        except Exception as e:  # messages privés fermés : le rapport, lui, est bien parti
+            if not isinstance(e, discord.Forbidden):
+                print(f"Message privé non envoyé : {type(e).__name__} {e}")
+            return octets, adresse, False
+        return octets, adresse, True
+
+    async def supprimer_rapport(self, inter, suite, adresse):
+        """Les boutons du message privé. Seul l'auteur le reçoit, et Discord garantit l'identifiant du bouton."""
+        serveur, salon, message = (int(x) for x in adresse.split(":"))
+        if suite != "oui":
+            await inter.response.edit_message(view=vue_rapport(adresse, *(
+                ("## Supprimer ce rapport ?\nIl disparaîtra du Discord pour tout le monde.", True)
+                if suite == "demande" else ("## Rapport envoyé",))))
+            return
+        await inter.response.defer()
+        guild, texte = self.get_guild(serveur), None
+        lieu = guild and guild.get_channel(salon)
+        if guild:
+            try:
+                if lieu:
+                    await lieu.get_partial_message(message).delete()
+            except discord.NotFound:
+                pass  # déjà supprimé, par un double clic ou par le staff
+            except discord.HTTPException as e:
+                print(f"Rapport non supprimé sur {guild.name} : {e}")
+                texte = "## Le rapport n'a pas pu être supprimé\nRéessaie, ou préviens le staff."
+        else:
+            texte = "## Le rapport n'a pas pu être supprimé\nLe bot n'est plus sur ce serveur."
+        if texte:
+            await inter.edit_original_response(view=vue_rapport(adresse, texte, True))
+            return
+        qui = (serveur, inter.user.id)
+        self.rapports.pop(qui, None)  # il peut en refaire un tout de suite
+        ancien = self.deposes.pop(message, None)
+        if ancien:
+            garder(self.brouillons, qui, ancien)
+        await inter.edit_original_response(attachments=[], view=page(
+            ui.TextDisplay("## Rapport supprimé" + ("\nCe que tu avais écrit est gardé." if ancien else "")),
+            ui.ActionRow(ui.Button(label="Refaire le rapport", custom_id=f"gn:rapport:{serveur}"))))
 
     async def envoyer_rapport(self, guild, salon, membre, r):
         siennes = [e for e in equipes_de(self, guild) if membre in e.membres]
@@ -589,23 +636,33 @@ class Bot(discord.Client):
         if membre.id in suivis(self, membre.guild):
             self.programmer(membre.guild)
 
+    async def ouvrir_rapport(self, inter, guild):
+        membre = guild and guild.get_member(inter.user.id)
+        if not membre or not self.rapport_ouvert(guild):
+            await inter.response.send_message("Les rapports sont fermés pour le moment.", ephemeral=True)
+            return
+        numero = await self.matricule(guild, membre)
+        await inter.response.send_modal(FenetreRapport(
+            guild, membre, {"matricule": numero, **self.brouillons.get((guild.id, membre.id), {})}))
+
     # Les boutons sont reconnus par leur identifiant : ils survivent aux redémarrages.
 
     async def on_interaction(self, inter):
-        if inter.type is not discord.InteractionType.component or not inter.guild:
+        if inter.type is not discord.InteractionType.component:
             return
         action = (inter.data or {}).get("custom_id", "")
+        # Ces deux boutons marchent aussi en message privé, où il n'y a pas de serveur.
+        if action.startswith("gn:retrait:"):
+            _, _, suite, adresse = action.split(":", 3)
+            return await self.supprimer_rapport(inter, suite, adresse)
+        if action.partition(":")[2].partition(":")[0] == "rapport":
+            guild = inter.guild or self.get_guild(int(action.split(":")[2]))
+            return await self.ouvrir_rapport(inter, guild)
+        if not inter.guild:
+            return
         valeurs = (inter.data or {}).get("values", [])
         if action == "gn:equipe":
             await inter.response.send_message(view=vue_equipe(self, inter.guild), ephemeral=True)
-        elif action == "gn:rapport":
-            if self.rapport_ouvert(inter.guild):
-                numero = await self.matricule(inter.guild, inter.user)
-                await inter.response.send_modal(FenetreRapport(
-                    {"matricule": numero, **self.brouillons.get((inter.guild.id, inter.user.id), {})}))
-            else:
-                await inter.response.send_message("Les rapports sont fermés pour le moment.",
-                                                  ephemeral=True)
         elif action == "gn:moi":
             await envoyer_fiche(inter, inter.user)
         elif action == "gn:pole" and valeurs:
@@ -622,8 +679,9 @@ class Bot(discord.Client):
 class FenetreRapport(ui.Modal):
     """Le rapport, rempli dans Discord. Une fenêtre y contient cinq champs au maximum."""
 
-    def __init__(self, brouillon):
+    def __init__(self, guild, membre, brouillon):
         super().__init__(title="Rapport d'intervention", timeout=3600)
+        self.guild, self.membre = guild, membre
         self.champs = {}
         for cle, nom, aide, requis, maxi, long in (
                 ("quand", "Date et heure", None, True, 30, False),
@@ -641,22 +699,26 @@ class FenetreRapport(ui.Modal):
     async def on_submit(self, inter):
         await inter.response.defer(ephemeral=True, thinking=True)
         bot = inter.client
-        saisie, qui = {k: c.value or "" for k, c in self.champs.items()}, (inter.guild.id, inter.user.id)
+        saisie, qui = {k: c.value or "" for k, c in self.champs.items()}, (self.guild.id, self.membre.id)
         try:
-            await bot.deposer_rapport(inter.guild, inter.user, papiers.depuis_discord(saisie))
+            octets, adresse, prive = await bot.deposer_rapport(
+                self.guild, self.membre, papiers.depuis_discord(saisie))
         except Exception as e:
             if not isinstance(e, ValueError):
-                print(f"Rapport non envoyé sur {inter.guild.name} : {type(e).__name__} {e}")
-            if len(bot.brouillons) > 500:
-                bot.brouillons.pop(next(iter(bot.brouillons)))
-            bot.brouillons[qui] = saisie
+                print(f"Rapport non envoyé sur {self.guild.name} : {type(e).__name__} {e}")
+            garder(bot.brouillons, qui, saisie)
             texte = str(e) if isinstance(e, ValueError) else "Le rapport n'est pas parti, réessaie"
             await inter.followup.send(ephemeral=True, view=page(
                 ui.TextDisplay(f"{texte}. Ce que tu as écrit est gardé."),
-                ui.ActionRow(ui.Button(label="Corriger", custom_id="gn:rapport"))))
+                ui.ActionRow(ui.Button(label="Corriger", custom_id=f"gn:rapport:{self.guild.id}"))))
             return
         bot.brouillons.pop(qui, None)
-        await inter.followup.send("Rapport envoyé.", ephemeral=True)
+        if prive:
+            await inter.followup.send("Rapport envoyé. Si tu t'es trompé, regarde tes messages privés.",
+                                      ephemeral=True)
+        else:  # messages privés fermés : le même bouton, ici, visible par lui seul
+            await inter.followup.send(ephemeral=True, file=discord.File(io.BytesIO(octets), "rapport.png"),
+                                      view=vue_rapport(adresse, "## Rapport envoyé"))
 
 
 # ---------------------------------------------------------------- messages
@@ -665,6 +727,25 @@ def page(*elements):
     vue = ui.LayoutView(timeout=None)
     vue.add_item(ui.Container(*elements))
     return vue
+
+
+def garder(memoire, cle, valeur):
+    """Range une valeur dans une petite mémoire, où les plus anciennes laissent la place."""
+    memoire.pop(cle, None)
+    if len(memoire) >= 500:
+        memoire.pop(next(iter(memoire)))
+    memoire[cle] = valeur
+
+
+def vue_rapport(adresse, texte, confirmer=False):
+    """Le reçu d'un rapport, avec de quoi le supprimer. `adresse` : serveur:salon:message."""
+    bouton = lambda nom, suite, style: ui.Button(label=nom, style=style, custom_id=f"gn:retrait:{suite}:{adresse}")
+    rouge, gris = discord.ButtonStyle.danger, discord.ButtonStyle.secondary
+    return page(
+        ui.TextDisplay(texte if confirmer else f"{texte}\nTu t'es trompé ? Tu peux le supprimer."),
+        ui.MediaGallery(discord.MediaGalleryItem("attachment://rapport.png")),
+        ui.ActionRow(*((bouton("Oui, supprimer", "oui", rouge), bouton("Garder", "garder", gris)) if confirmer
+                       else (bouton("Supprimer le rapport", "demande", rouge),))))
 
 
 def mentions(membres, limite):

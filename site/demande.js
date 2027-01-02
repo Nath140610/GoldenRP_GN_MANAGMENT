@@ -31,7 +31,7 @@ function formulaire(f) {
     bouton.disabled = true; erreur.textContent = '';
     try {
       const r = await api(chemin, 'POST', { reponses });
-      montrer(rapport ? message('Rapport envoyé', 'Voici ce qui est parti dans Discord.', el('img', { className: 'recu', src: r.image, alt: 'Ton rapport' }),
+      montrer(rapport ? message('Rapport envoyé', `Voici ce qui est parti dans Discord. ${r.prive ? 'Si tu t\'es trompé, le bot t\'a envoyé un message privé pour le supprimer.' : 'Si tu t\'es trompé, préviens le staff : tes messages privés sont fermés.'}`, el('img', { className: 'recu', src: r.image, alt: 'Ton rapport' }),
         el('button', { className: 'btn', textContent: 'Faire un autre rapport', onclick: ouvrir })) : message('Demande envoyée', 'Le staff va la lire. Tu recevras la réponse en message privé Discord, et tu pourras aussi la voir sur cette page.'));
       scrollTo(0, 0);
     } catch (e) { erreur.textContent = e.message; bouton.disabled = false; }
