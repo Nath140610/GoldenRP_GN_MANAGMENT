@@ -1,4 +1,4 @@
-// Partagé par les pages /demande et /formulaires.
+// Partagé par les pages /demande, /rapport, /formulaires et /admin.
 const $ = id => document.getElementById(id);
 const cle = location.hash.slice(1); // seulement quand le site tourne sur un PC
 const quelBot = new URLSearchParams(location.search).get('bot') || ''; // vide : gendarmerie
@@ -30,3 +30,20 @@ function charge(texte) { $('charge').hidden = !texte; if (texte) $('charge').las
 const REDEMARRE = "Le bot redémarre, la page va s'ouvrir toute seule…";
 const connexion = () => '/connexion?vers=' + encodeURIComponent(location.pathname.replace(/^\/demande?(?=\/|$)/i, '/demande') + location.search);
 const quand = s => new Date(s * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });
+// Une question, avec son numéro s'il y en a un.
+function champ(q, n) {
+  const id = 'q-' + q.id, max = q.max || (q.type === 'long' ? 2000 : 200), la = new Date();
+  const local = new Date(la - la.getTimezoneOffset() * 6e4).toISOString(); // date et heure du jour, déjà remplies
+  const special = { date: { type: 'date', value: q.defaut || local.slice(0, 10) }, heure: { type: 'time', value: q.defaut || local.slice(11, 16) }, nombre: { type: 'number', value: q.defaut || '', min: 0, max, step: 1, inputMode: 'numeric' } }[q.type];
+  const intitule = [(n ? n + '. ' : '') + q.titre, !q.requis && el('small', { textContent: 'Facultatif' })];
+  if (special) return el('div', { className: 'question' }, el('label', { htmlFor: id }, ...intitule.filter(Boolean)),
+    el('input', { id, name: q.id, required: q.requis, className: 'champ petit', ...special }));
+  if (q.type === 'court' || q.type === 'long') return el('div', { className: 'question' },
+    el('label', { htmlFor: id }, ...intitule.filter(Boolean)),
+    el(q.type === 'long' ? 'textarea' : 'input', { id, name: q.id, maxLength: max, required: q.requis, value: q.defaut || '', className: 'champ', autocomplete: 'off' }));
+  const unique = q.type === 'choix';
+  return el('fieldset', { className: 'question' }, el('legend', {}, ...intitule.filter(Boolean)),
+    !unique && el('p', { className: 'indice', textContent: 'Plusieurs réponses possibles' }),
+    ...q.options.map(o => el('label', { className: 'option' },
+      el('input', { type: unique ? 'radio' : 'checkbox', name: q.id, value: o, required: unique && q.requis }), el('span', { textContent: o }))));
+}

@@ -114,13 +114,17 @@ Dans **Formulaires**, l'onglet **Mandats** permet au staff de remplir un mandat 
 arrêt, amener, recherche). Chaque mandat et chaque rapport a sa propre feuille : plis, taches, attache, tampon et table changent à chaque fois.
 Le papier se dessine en direct, puis le bot l'envoie dans le salon choisi.
 
-L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir sans quitter
-Discord : date, heure, lieu, personne sanctionnée, amende, faits. Le matricule est demandé la première fois puis retenu
-(la date est alors celle du moment) ; pour le changer, passer par le site. Le bouton « Par le site » dépanne quand Render a
-endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en image dans le salon choisi par le staff.
+L'onglet **Rapports** poste un bouton « Faire un rapport » qui ouvre le site, sans connexion à Discord. La
+première fois, le membre choisit son nom dans la liste du serveur et tape le code à six chiffres que le bot lui
+envoie en message privé (dix minutes, cinq essais, cinq codes par heure). Le site le reconnaît ensuite pendant
+six mois sur cet appareil ; « Changer » l'oublie. Cette preuve ne sert qu'aux rapports, jamais aux pages du staff.
+
+Il touche ensuite l'endroit sur la carte (`site/carte.jpg`), donne la date, l'heure, son matricule, la personne
+sanctionnée, l'amende et les faits. Le rapport arrive en image dans le salon choisi par le staff, avec l'extrait
+de carte et l'endroit entouré. Pour changer de carte, remplacer l'image par une autre de mêmes proportions.
 Chez les pompiers, il demande plutôt le type d'intervention, le lieu, les victimes et ce qu'il s'est passé.
 L'auteur reçoit une copie en message privé, avec un bouton pour supprimer son rapport s'il s'est trompé, puis un autre
-pour le refaire. Si ses messages privés sont fermés, le bouton apparaît dans la réponse du bot, visible par lui seul.
+pour le refaire.
 
 ## Administration
 

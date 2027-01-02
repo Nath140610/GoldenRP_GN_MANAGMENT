@@ -6,9 +6,10 @@ import random
 import re
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 import insignes
 import rendu
@@ -29,32 +30,18 @@ RAPPORTS = {"gendarmerie": [
     {"id": "contrevenant", "type": "court", "titre": "Nom de la personne sanctionnée", "requis": True, "max": 60},
     {"id": "amende", "type": "nombre", "titre": "Montant de l'amende, en euros", "requis": False,
      "max": 999999999},
-    {"id": "lieu", "type": "court", "titre": "Lieu", "requis": True, "max": 80},
+    {"id": "lieu", "type": "court", "titre": "Précision sur le lieu", "requis": False, "max": 60},
     {"id": "faits", "type": "long", "titre": "Ce qu'il s'est passé", "requis": False, "max": 900},
 ], "pompiers": [
     {"id": "date", "type": "date", "titre": "Date", "requis": True},
     {"id": "heure", "type": "heure", "titre": "Heure", "requis": True},
     {"id": "nature", "type": "court", "titre": "Type d'intervention", "requis": True, "max": 60},
-    {"id": "lieu", "type": "court", "titre": "Lieu", "requis": True, "max": 80},
+    {"id": "lieu", "type": "court", "titre": "Précision sur le lieu", "requis": False, "max": 60},
     {"id": "victimes", "type": "court", "titre": "Victimes et leur état", "requis": False, "max": 160},
     {"id": "faits", "type": "long", "titre": "Ce qu'il s'est passé", "requis": True, "max": 900},
 ]}
-# Les mêmes dans la fenêtre Discord, limitée à cinq champs. Chez les gendarmes il y en a six : le
-# matricule est retenu d'une fois sur l'autre, et la première fois la date se remplit seule. Clé, nom, aide, requis, longueur, grand champ.
-FENETRES = {"gendarmerie": (
-    ("quand", "Date et heure", None, True, 30, False),
-    ("matricule", "Ton matricule", None, True, 20, False),
-    ("lieu", "Lieu", None, True, 80, False),
-    ("contrevenant", "Nom de la personne sanctionnée", None, True, 60, False),
-    ("amende", "Montant de l'amende", "Laisse vide s'il n'y en a pas", False, 15, False),
-    ("faits", "Ce qu'il s'est passé", "Facultatif", False, 900, True),
-), "pompiers": (
-    ("quand", "Date et heure", None, True, 30, False),
-    ("nature", "Type d'intervention", "Incendie, accident, secours à une personne", True, 60, False),
-    ("lieu", "Lieu", None, True, 80, False),
-    ("victimes", "Victimes et leur état", "Laisse vide s'il n'y en a pas", False, 160, False),
-    ("faits", "Ce qu'il s'est passé", None, True, 900, True),
-)}
+# La carte du jeu, découpée en secteurs comme un plan : A à J en largeur, 1 à 6 en hauteur.
+CARTE, COLONNES, RANGEES = Path(__file__).parent / "site" / "carte.jpg", "ABCDEFGHIJ", 6
 
 
 def maintenant():
@@ -97,29 +84,19 @@ def matricule(texte):
     return trouves.pop() if len(trouves) == 1 else None
 
 
-def depuis_discord(saisie):
-    """Une fenêtre Discord n'a que du texte : on y lit la date, l'heure et le montant."""
-    r = dict(saisie)
-    lu = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\D+(\d{1,2})\s*[:hH]\s*(\d{2})",
-                      saisie["quand"].strip(), re.ASCII)
-    if not lu:
-        raise ValueError("Écris la date et l'heure comme ceci : 25/09/2027 21:40")
-    j, mois, an, h, mn = (int(x) for x in lu.groups())
+def secteur(x, y):
+    return f"{COLONNES[min(int(x * len(COLONNES)), len(COLONNES) - 1)]}{min(int(y * RANGEES), RANGEES - 1) + 1}"
+
+
+def endroit(brut):
+    """Le point touché sur la carte, de 0 à 1 dans chaque sens."""
     try:
-        d = datetime(an + 2000 if an < 100 else an, mois, j, h, mn)
-    except ValueError:
-        raise ValueError("Cette date ou cette heure n'existe pas")
-    r["date"], r["heure"] = d.date().isoformat(), d.strftime("%H:%M")
-    if "amende" in saisie:
-        amende = re.sub(r"[\s€]", "", saisie["amende"]).lower()
-        r["amende"] = "" if amende in ("aucune", "non", "rien") else amende
-    return r
-
-
-def vers_discord(r):
-    """L'inverse : un rapport déjà vérifié, prêt à être corrigé dans la fenêtre Discord."""
-    quand = f"{date.fromisoformat(r['date']):%d/%m/%Y} {r['heure']}"
-    return {"quand": quand, **{k: str(v or "") for k, v in r.items() if k not in ("date", "heure")}}
+        x, y = (float(brut[k]) for k in ("x", "y"))
+    except (TypeError, KeyError, ValueError):
+        raise ValueError("Touche la carte pour montrer où ça s'est passé")
+    if not (0 <= x <= 1 and 0 <= y <= 1):  # refuse aussi « nan »
+        raise ValueError("Touche la carte pour montrer où ça s'est passé")
+    return {"x": round(x, 4), "y": round(y, 4)}
 
 
 def valider_rapport(brut, service="gendarmerie"):
@@ -127,6 +104,7 @@ def valider_rapport(brut, service="gendarmerie"):
         raise ValueError("Format inattendu")
     r = {}
     r["date"], r["heure"] = jour_heure(brut)
+    r["point"] = endroit(brut.get("point"))
     for q in RAPPORTS[service]:
         if q["type"] in ("court", "long"):
             v = str(brut.get(q["id"]) or "")
@@ -446,6 +424,41 @@ def photo(avatar, nom, k, pap):
     return tirage.rotate(pap.alea.choice((-1, 1)) * pap.alea.uniform(1, 5), Image.BICUBIC, expand=True)
 
 
+PLAN = 320  # hauteur de l'extrait de carte
+
+
+def plan(f, pap, point, x, y, large):
+    """L'extrait de carte imprimé sur le rapport, avec l'endroit entouré au feutre rouge."""
+    k, a = f.k, pap.alea
+    with Image.open(CARTE) as carte:
+        l, h = carte.size
+        cw, ch = 860, round(860 * PLAN / large)
+        px, py = point["x"] * l, point["y"] * h
+        cx, cy = (min(max(p - c / 2, 0), t - c) for p, c, t in ((px, cw, l), (py, ch, h)))
+        vue = carte.convert("RGB").crop((round(cx), round(cy), round(cx) + cw, round(cy) + ch))
+    t = (round(large * k), round(PLAN * k))
+    vue = ImageEnhance.Color(vue.resize(t, Image.LANCZOS)).enhance(.62)  # une imprimante de bureau
+    vue = Image.blend(vue, Image.new("RGB", t, pap.teinte), .2)
+    d, e = ImageDraw.Draw(vue), t[0] / cw
+    for n in range(1, len(COLONNES)):  # les limites des secteurs
+        v = (n * l / len(COLONNES) - cx) * e
+        d.line((v, 0, v, t[1]), fill=(236, 234, 226), width=max(1, round(k)))
+    for n in range(1, RANGEES):
+        v = (n * h / RANGEES - cy) * e
+        d.line((0, v, t[0], v), fill=(236, 234, 226), width=max(1, round(k)))
+    mx, my = (px - cx) * e, (py - cy) * e
+    rayon, tour, pts = a.uniform(38, 46) * k, a.uniform(0, 6), []
+    for i in range(64):  # un rond fait à la main ne se referme jamais juste
+        g = tour + i / 64 * 6.9
+        r = rayon * (1 + .07 * math.sin(2 * g + tour) + i / 64 * .12)
+        pts.append((mx + math.cos(g) * r, my + math.sin(g) * r * .9))
+    d.line(pts, fill=(206, 26, 34), width=max(2, round(6 * k)), joint="curve")
+    c = 9 * k
+    for s in (-1, 1):
+        d.line((mx - c, my - c * s, mx + c, my + c * s), fill=(206, 26, 34), width=max(2, round(5 * k)))
+    f.img.paste(vue, (round(x * k), round(y * k)))
+
+
 def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur="", grade="",
             service="gendarmerie", k=1.0):
     """Le rapport en photo : formulaire imprimé, rempli à la machine, avec la photo de son auteur.
@@ -457,10 +470,10 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur=""
     alea, montant = pap.alea, f"{r['amende']:,}".replace(",", " ") + " €" if r.get("amende") else "Aucune"
     quand = [("Numéro", numero, .26), ("Date", en_lettres(r["date"]), .46),
              ("Heure", r["heure"].replace(":", " h "), .28)]
-    lieu = ("Lieu", r["lieu"] or "Non précisé", 1)
+    lieu = ("Lieu", ", ".join(x for x in (f"Secteur {secteur(**r['point'])}", r["lieu"]) if x), 1)
     if service == "pompiers":
-        grille = [quand, [("Type d'intervention", r["nature"], 1)], [lieu],
-                  [("Victimes", r["victimes"] or "Aucune", 1)]]
+        grille = [quand, [("Type d'intervention", r["nature"], 1)],
+                  [("Victimes", r["victimes"] or "Aucune", 1)], [lieu]]
     else:
         grille = [quand, [("Personne sanctionnée", r["contrevenant"], .68), ("Amende", montant, .32)], [lieu]]
     rangs = []
@@ -476,7 +489,7 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur=""
         rangs.append((cases, 62 + max(len(v) * (t + 9) for _, v, _, t in cases)))
     faits = tapuscrit(r["faits"], place) if r["faits"] else []
     faits += [""] * (4 - len(faits))
-    h = max(1240, 372 + sum(x for _, x in rangs) + 92 + 42 * len(faits) + 420)
+    h = max(1240, 372 + sum(x for _, x in rangs) + PLAN + 92 + 42 * len(faits) + 420)
     f = entete_rapport(h, k, pap, service, serveur, icone)
 
     y = haut = 372
@@ -493,6 +506,8 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur=""
             x += part * place
         y += grand
         f.trait(MARGE, y, L - MARGE, y, 1, GRIS)
+    plan(f, pap, r["point"], MARGE, y, place)
+    y += PLAN
     f.d.rectangle((MARGE * k, haut * k, (L - MARGE) * k, y * k), outline=NOIR, width=max(1, round(3 * k)))
     y += 54
     f.ecrire(MARGE, y, "DÉROULEMENT" if service == "pompiers" else "LES FAITS", "titre", 28)

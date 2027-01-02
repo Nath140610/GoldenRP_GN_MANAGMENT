@@ -1,0 +1,101 @@
+/* Le rapport d'intervention : une étape à la fois, et la carte comme seul élément riche. */
+.rapport { --courbe: cubic-bezier(.22, 1, .36, 1); overflow-x: hidden; }
+.rapport .colonne { width: min(860px, 100% - 40px); }
+.rapport .tetiere .colonne { min-height: 104px; padding: 20px 0; gap: 16px; }
+.rapport .tetiere img { width: 64px; height: 64px; }
+.rapport .tetiere h1 { font-size: clamp(24px, 4vw, 32px); }
+.rapport main { padding: 32px 0 64px; }
+.rapport h2 { font-size: clamp(26px, 4.4vw, 32px); line-height: 1.15; text-wrap: balance; }
+.rapport h2 + .indice { margin-top: 8px; font-size: 17px; }
+.rapport .btn { transition: background-color .15s var(--courbe), color .15s var(--courbe), transform .15s var(--courbe), opacity .15s var(--courbe); }
+.rapport svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* étapes et identité */
+.fil { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 48px; margin-top: 16px; }
+.fil ol { display: flex; gap: 8px; list-style: none; padding: 0; flex: 1; max-width: 320px; }
+.fil li { flex: 1; font-size: 14px; color: var(--discret); transition: color .3s var(--courbe); }
+.fil li::before { content: ""; display: block; height: 4px; margin-bottom: 8px; border-radius: 2px;
+  background: linear-gradient(var(--unite) 0 0) no-repeat var(--haut); background-size: 0 100%; transition: background-size .5s var(--courbe); }
+.fil li.fait, .fil li[aria-current] { color: var(--texte); }
+.fil li.fait::before, .fil li[aria-current]::before { background-size: 100% 100%; }
+#moi { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
+#moi img { width: 32px; height: 32px; border-radius: 50%; background: var(--haut); flex: none; }
+#moi b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#moi .btn { height: 32px; padding: 0 8px; }
+
+/* choisir son nom */
+.chercher { position: relative; margin: 24px 0 12px; color: var(--second); }
+.chercher svg { position: absolute; left: 16px; top: 15px; pointer-events: none; }
+.rapport .chercher input { padding-left: 44px; color: var(--texte); }
+.gens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; margin: 0 -12px; }
+.gens button { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; border: 0; border-radius: 10px; background: none; text-align: left; font-weight: 600;
+  transition: background-color .15s var(--courbe), opacity .2s var(--courbe), transform .15s var(--courbe); }
+.gens button:hover, .gens button.choisi { background: var(--haut); }
+.gens button:active { transform: scale(.985); }
+.gens:has(.choisi) button:not(.choisi) { opacity: .35; }
+.gens button:disabled { cursor: default; }
+.gens img { width: 40px; height: 40px; border-radius: 50%; background: var(--haut); flex: none; }
+.gens span { min-width: 0; overflow-wrap: anywhere; }
+.gens small { margin-left: auto; color: var(--second); font-weight: 500; font-size: 15px; }
+.chercher + .erreur:not(:empty) { margin-bottom: 8px; }
+.gens + .indice { margin-top: 12px; }
+
+/* code */
+.qui-code { display: grid; justify-items: center; text-align: center; padding-top: 16px; }
+.qui-code img { width: 88px; height: 88px; border-radius: 50%; background: var(--haut); margin-bottom: 20px; }
+.cases { position: relative; display: grid; grid-template-columns: repeat(6, 48px); gap: 8px; margin: 28px 0 8px; }
+.cases i { height: 60px; display: grid; place-items: center; border: 1px solid #8d97a8; border-radius: 10px; font-style: normal; font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums;
+  transition: border-color .15s var(--courbe), box-shadow .15s var(--courbe); }
+.cases i:nth-of-type(4) { margin-left: 0; }
+.cases input:focus ~ i.ici { border-color: var(--ciel); box-shadow: inset 0 0 0 1px var(--ciel); }
+.cases input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 17px; cursor: text; }
+.cases.bon i { border-color: #1d7a46; color: #1d7a46; }
+.qui-code .erreur { min-height: 1.45em; margin: 8px 0; }
+.qui-code .btn { font-variant-numeric: tabular-nums; }
+
+/* carte */
+.carte { position: relative; margin-top: 20px; aspect-ratio: 1536 / 874; overflow: hidden; border-radius: 14px; background: #173b3f; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+.carte.zoom { touch-action: none; } .carte.tire { cursor: grabbing; }
+.monde { position: absolute; inset: 0 auto auto 0; width: 100%; aspect-ratio: 1536 / 874; transform-origin: 0 0; will-change: transform; }
+.monde img { display: block; width: 100%; height: 100%; -webkit-user-drag: none; pointer-events: none; }
+.monde::after { content: ""; position: absolute; inset: 0; opacity: .22; pointer-events: none;
+  background: linear-gradient(90deg, #fff 1px, transparent 1px) 0 0 / 10% 100%, linear-gradient(#fff 1px, transparent 1px) 0 0 / 100% 16.6667%; }
+.case { position: absolute; width: 10%; height: 16.6667%; background: rgb(255 255 255 / .2); opacity: 0; transition: opacity .3s var(--courbe); }
+.case.vue { opacity: 1; }
+.epingle { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
+.epingle svg { position: absolute; left: -18px; top: -44px; stroke: #fff; fill: #d3212c; stroke-width: 1.5; }
+.epingle i { position: absolute; left: -7px; top: -4px; width: 14px; height: 8px; border-radius: 50%; background: rgb(0 0 0 / .45); }
+.zooms { position: absolute; right: 12px; bottom: 12px; display: grid; gap: 4px; }
+.zooms button { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 10px; background: #fff; color: #111b30; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: background-color .15s var(--courbe), opacity .15s var(--courbe), transform .15s var(--courbe); }
+.zooms button:hover { background: #eef1f5; } .zooms button:active { transform: scale(.95); } .zooms button:disabled { opacity: .55; }
+/* toujours à portée, même quand la carte dépasse de l'écran */
+.suivant { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 80px; padding: 12px 0; background: var(--fond, #fff); }
+.suivant p { font-size: 17px; color: var(--second); } .suivant b { display: block; font-size: 22px; color: var(--texte); font-variant-numeric: tabular-nums; }
+
+/* récit */
+.endroit { display: flex; align-items: center; gap: 16px; width: 100%; margin-top: 24px; padding: 8px; border: 1px solid var(--filet); border-radius: 14px; background: none; text-align: left; transition: background-color .15s var(--courbe); }
+.endroit:hover { background: var(--haut); }
+.endroit i { position: relative; width: 112px; height: 72px; border-radius: 6px; background: url(/s/carte.jpg) no-repeat; background-size: 560px auto; flex: none; }
+.endroit i::after { content: ""; position: absolute; left: calc(var(--px) - 6px); top: calc(var(--py) - 6px); width: 12px; height: 12px; border-radius: 50%; background: #d3212c; border: 2px solid #fff; }
+.endroit span { flex: 1; } .endroit small { display: block; color: var(--second); font-size: 15px; font-weight: 500; }
+.endroit em { font-style: normal; color: var(--ciel); padding-right: 12px; }
+.cote { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; } .cote .petit { width: 100%; }
+.rapport .question { margin-top: 24px; } .rapport .question > label { font-size: 17px; margin-bottom: 8px; }
+.rapport textarea.champ { height: 148px; }
+.rapport .champ { transition: border-color .15s var(--courbe), box-shadow .15s var(--courbe); }
+.rapport .champ:focus { outline: 0; border-color: var(--ciel); box-shadow: inset 0 0 0 1px var(--ciel); }
+.rapport form > .erreur { margin: 16px 0 8px; }
+.retour { margin: 0 0 12px -12px; gap: 6px; }
+
+/* fin */
+.envoye { text-align: center; } .envoye .indice { margin: 8px auto 24px; max-width: 480px; }
+.envoye > img { display: block; width: min(560px, 100%); margin-inline: auto; border-radius: 6px; box-shadow: 0 2px 6px rgb(17 27 48 / .18), 0 24px 48px rgb(17 27 48 / .18); margin-bottom: 28px; }
+@media (max-width: 560px) {
+  .rapport .colonne { width: calc(100% - 32px); }
+  .rapport main { padding-top: 24px; }
+  .rapport .tetiere .colonne { min-height: 88px; padding: 16px 0; } .rapport .tetiere img { width: 48px; height: 48px; }
+  .carte { margin: 16px -16px 0; border-radius: 0; aspect-ratio: 6 / 5; background: #10191f; }
+  .cases { grid-template-columns: repeat(6, minmax(0, 46px)); gap: 6px; } .cases i { height: 56px; }
+  #moi b { display: none; } .fil { gap: 12px; }
+  .gens { grid-template-columns: minmax(0, 1fr); }
+}

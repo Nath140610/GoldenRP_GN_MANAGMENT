@@ -40,6 +40,7 @@ CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.co
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 STATIQUES = {
+    "rapport.js": SITE / "rapport.js", "rapport.css": SITE / "rapport.css", "carte.jpg": papiers.CARTE,
     "admin.js": SITE / "admin.js", "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
     "commun.js": SITE / "commun.js", "orbe.js": SITE / "orbe.js", "pages.css": SITE / "pages.css",
     "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
@@ -57,8 +58,11 @@ MOTEUR = contextvars.ContextVar("moteur")
 JPEG = b"\xff\xd8"  # premiers octets d'une photo
 PAPIERS = re.compile(r"/mandat(/|$)")
 # Répondre à un formulaire ne demande pas de se connecter : le pseudo Discord suffit.
-PUBLIC = re.compile(r"/api/demande/\d{1,21}/[a-z0-9]{1,32}")
+PUBLIC = re.compile(r"/api/demande/\d{1,21}/[a-z0-9]{1,32}|/api/rapport/\d{1,21}(/(membres|code|verifier|oublier))?")
 ESSAIS, FENETRE = 12, 600  # envois sans connexion acceptés par adresse, sur dix minutes
+# Le code reçu en message privé : sa durée, les essais permis, et combien un membre peut en recevoir par heure.
+VIE_CODE, ESSAIS_CODE, CODES_HEURE = 600, 5, 5
+DUREE_AGENT = 180 * 24 * 3600  # ensuite, le site reconnaît la personne sans rien demander
 
 
 def en_base64(octets):
@@ -85,6 +89,8 @@ class Site:
         self.dessins = asyncio.Semaphore(2)
         self.fixe = {}
         self.envois = {}  # envois récents sans connexion, par adresse
+        self.codes_mp = {}  # ticket du navigateur -> code envoyé en message privé
+        self.demandes_code = {}  # membre -> heures des codes reçus
         self.visites = set()  # visites en cours d'enregistrement
 
     def brancher(self, bot):
@@ -128,9 +134,13 @@ class Site:
             web.get("/formulaires", self.page_staff),
             *(web.get(c, self.page_demande) for c in (
                 "/demande", "/demande/{id}/{f}", "/demand", "/DEMANDE", "/DEMAND")),
-            web.get("/rapport/{id}", self.page_demande),
+            web.get("/rapport/{id}", self.page_rapport),
             web.get("/api/rapport/{id}", self.voir_rapport),
             web.post("/api/rapport/{id}", self.deposer_rapport),
+            web.get("/api/rapport/{id}/membres", self.membres_rapport),
+            web.post("/api/rapport/{id}/code", self.demander_code),
+            web.post("/api/rapport/{id}/verifier", self.verifier_code),
+            web.post("/api/rapport/{id}/oublier", self.oublier_agent),
             web.put("/api/serveurs/{id}/rapport", self.regler_rapport),
             web.delete("/api/serveurs/{id}/rapport", self.retirer_rapport),
             web.put("/api/serveurs/{id}/groupe", self.regler_groupe),
@@ -344,11 +354,14 @@ class Site:
     async def page_demande(self, requete):
         return web.FileResponse(SITE / "demande.html")
 
+    async def page_rapport(self, requete):
+        return web.FileResponse(SITE / "rapport.html")
+
     async def statique(self, requete):
         fichier = STATIQUES.get(requete.match_info["fichier"])
         if not fichier:
             raise web.HTTPNotFound()
-        duree = "public, max-age=604800" if fichier.suffix == ".woff2" else "no-cache"
+        duree = "public, max-age=604800" if fichier.suffix in (".woff2", ".jpg") else "no-cache"
         return web.FileResponse(fichier, headers={"Cache-Control": duree})
 
     # ------------------------------------------------------------ API
@@ -573,17 +586,6 @@ class Site:
                 return f
         raise ValueError("Ce formulaire n'existe plus")
 
-    def membre(self, requete):
-        """Le serveur et le membre connecté : il suffit d'être sur le serveur pour répondre."""
-        if not self.moteur.is_ready():
-            raise ValueError("Le bot démarre, réessaie dans quelques secondes")
-        ident = requete.match_info["id"]
-        guild = self.moteur.get_guild(int(ident)) if ident.isdigit() else None
-        membre = guild and guild.get_member(requete["uid"])
-        if not membre:
-            raise ValueError("Rejoins d'abord le serveur Discord avec ce compte")
-        return guild, membre
-
     def visiteur(self, requete):
         """Le serveur, et le membre s'il est connecté. Sans connexion, le membre vaut None."""
         if not self.moteur.is_ready():
@@ -593,13 +595,14 @@ class Site:
             raise ValueError("Ce formulaire n'existe plus")
         return guild, guild.get_member(requete["uid"]) if requete["uid"] else None
 
-    def freiner(self, requete):
+    def freiner(self, requete, genre="envoi", essais=ESSAIS):
         """Sans connexion, limite les envois d'une même adresse. Cloudflare, devant Render, la donne."""
         h, t = requete.headers, time.time()
         qui = h.get("CF-Connecting-IP") or h.get("X-Forwarded-For", "").split(",")[0] or requete.remote
+        qui = genre, qui
         self.envois = {k: v for k, v in self.envois.items() if t - v[-1] < FENETRE}
         recents = [x for x in self.envois.get(qui, []) if t - x < FENETRE]
-        if len(recents) >= ESSAIS:
+        if len(recents) >= essais:
             raise ValueError("Trop d'essais, réessaie dans dix minutes")
         self.envois[qui] = [*recents, t]
 
@@ -658,19 +661,99 @@ class Site:
 
     # ------------------------------------------------------------ rapports et mandats
 
+    def agent(self, requete):
+        """Le serveur, et qui remplit le rapport : reconnu par son code, ou à défaut par sa connexion.
+        Cette preuve ne sert qu'aux rapports, elle n'ouvre jamais les pages du staff."""
+        guild, membre = self.visiteur(requete)
+        jeton = self.lire(requete.cookies.get("agent")) or {}
+        return guild, jeton.get("agent") and guild.get_member(int(jeton["agent"])) or membre
+
+    def rapport_permis(self, guild):
+        if not self.moteur.rapport_ouvert(guild):
+            raise ValueError("Les rapports sont fermés pour le moment")
+
     async def voir_rapport(self, requete):
-        guild, membre = self.membre(requete)
-        ouvert = bool(self.moteur.rapport_ouvert(guild))
-        numero = await self.moteur.matricule(guild, membre) if ouvert else None
-        questions = [{**q, "defaut": numero} if q["id"] == "matricule" and numero else q
-                     for q in papiers.RAPPORTS[self.moteur.service.code]]
+        guild, membre = self.agent(requete)
+        ouvert, service = bool(self.moteur.rapport_ouvert(guild)), self.moteur.service
+        defauts = {}
+        if ouvert and membre:
+            defauts = {"matricule": await self.moteur.matricule(guild, membre) or "",
+                       **self.moteur.brouillons.get((guild.id, membre.id), {})}
         return web.json_response({
-            "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
-            "style": self.moteur.service.code, "titre": "Rapport d'intervention", "texte": "", "ouvert": ouvert,
-            "questions": questions if ouvert else [], "derniere": None})
+            "serveur": guild.name, "icone": self.icone(guild) or "/s/" + service.logo, "style": service.code,
+            "ouvert": ouvert, "membre": membre and self.portrait(membre), "defauts": defauts,
+            "questions": papiers.RAPPORTS[service.code] if ouvert else [],
+            "carte": {"colonnes": papiers.COLONNES, "rangees": papiers.RANGEES}})
+
+    @staticmethod
+    def portrait(m):
+        return {"id": str(m.id), "nom": m.display_name, "avatar": m.display_avatar.replace(size=64).url}
+
+    async def membres_rapport(self, requete):
+        """La liste où chacun se choisit. Seulement quand les rapports sont ouverts, sans les noms d'utilisateur."""
+        guild, _ = self.visiteur(requete)
+        self.rapport_permis(guild)
+        self.freiner(requete, "membres", 60)
+        return web.json_response({"membres": [self.portrait(m) for m in sorted(
+            guild.members, key=lambda m: m.display_name.casefold()) if not m.bot]})
+
+    async def demander_code(self, requete):
+        guild, _ = self.visiteur(requete)
+        self.rapport_permis(guild)
+        ident, t = str((await self.corps(requete)).get("membre") or ""), time.time()
+        membre = guild.get_member(int(ident)) if re.fullmatch(r"[0-9]{1,21}", ident) else None
+        if not membre or membre.bot:
+            raise ValueError("Cette personne n'est plus sur le serveur")
+        self.freiner(requete, "code")
+        # Personne ne doit pouvoir inonder quelqu'un de messages en cliquant sur son nom.
+        self.demandes_code = {k: v for k, v in self.demandes_code.items() if t - v[-1] < 3600}
+        recents = [x for x in self.demandes_code.get(membre.id, []) if t - x < 3600]
+        if recents and t - recents[-1] < 45:
+            raise ValueError("Un code vient de partir, regarde tes messages privés")
+        if len(recents) >= CODES_HEURE:
+            raise ValueError("Trop de codes demandés pour cette personne, réessaie dans une heure")
+        self.demandes_code[membre.id] = [*recents, t]
+        code, ticket = f"{secrets.randbelow(10 ** 6):06d}", secrets.token_urlsafe(24)
+        try:
+            await self.moteur.envoyer_code(guild, membre, code)
+        except ValueError:
+            self.demandes_code[membre.id] = recents or [0]  # rien n'est parti : on peut réessayer
+            raise
+        self.codes_mp = {k: v for k, v in self.codes_mp.items() if v["fin"] > t}
+        self.codes_mp[ticket] = {"qui": membre.id, "serveur": guild.id, "code": code, "fin": t + VIE_CODE, "essais": 0}
+        return web.json_response({"ticket": ticket})
+
+    async def verifier_code(self, requete):
+        guild, _ = self.visiteur(requete)
+        corps = await self.corps(requete)
+        ticket, code = str(corps.get("ticket") or ""), re.sub(r"\s", "", str(corps.get("code") or ""))
+        attendu = self.codes_mp.get(ticket)
+        if not attendu or attendu["fin"] < time.time() or attendu["serveur"] != guild.id:
+            raise ValueError("Ce code n'est plus valable, demandes-en un autre")
+        attendu["essais"] += 1
+        if not hmac.compare_digest(code.encode(), attendu["code"].encode()):
+            if attendu["essais"] >= ESSAIS_CODE:
+                del self.codes_mp[ticket]
+                raise ValueError("Trop d'essais, demande un autre code")
+            raise ValueError("Ce n'est pas le bon code")
+        del self.codes_mp[ticket]
+        membre = guild.get_member(attendu["qui"])
+        if not membre:
+            raise ValueError("Cette personne n'est plus sur le serveur")
+        reponse = web.json_response({})
+        self.cookie(reponse, "agent", self.signer({"agent": str(membre.id), "fin": time.time() + DUREE_AGENT}),
+                    DUREE_AGENT)
+        return reponse
+
+    async def oublier_agent(self, _):
+        reponse = web.json_response({})
+        reponse.del_cookie("agent", path="/")
+        return reponse
 
     async def deposer_rapport(self, requete):
-        guild, membre = self.membre(requete)
+        guild, membre = self.agent(requete)
+        if not membre:
+            return web.json_response({"erreur": "Dis d'abord qui tu es"}, status=401)
         image, _, prive = await self.moteur.deposer_rapport(
             guild, membre, (await self.corps(requete)).get("reponses"))
         return web.json_response({"image": en_base64(image), "prive": prive})
