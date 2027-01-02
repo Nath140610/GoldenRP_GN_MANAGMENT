@@ -19,8 +19,8 @@ function el(balise, props = {}, ...enfants) {
 async function api(chemin, methode = 'GET', corps) {
   let r;
   try {
-    // Une lecture sans réponse est abandonnée au bout de 20 s : elle sera relancée, la page ne reste pas figée.
-    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? AbortSignal.timeout(20e3) : undefined, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
+    // Une lecture sans réponse est abandonnée au bout de 20 s (90 s pour l'aperçu, long à dessiner) : elle sera relancée, la page ne reste pas figée.
+    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? AbortSignal.timeout(chemin.endsWith('apercu') ? 90e3 : 20e3) : undefined, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
       body: corps && JSON.stringify(corps) });
   } catch { throw Error('Le site ne répond plus, réessaie dans un instant'); }
   const d = await r.json().catch(() => ({}));

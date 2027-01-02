@@ -214,7 +214,7 @@ def ecusson(img, icone, cx, cy, diam, th=GENDARMERIE):
 
 def exporter(img, l, h):
     sortie = io.BytesIO()
-    img.resize((l, h), Image.LANCZOS).save(sortie, "PNG", optimize=True)
+    img.resize((l, h), Image.LANCZOS).save(sortie, "PNG", compress_level=6)
     sortie.seek(0)
     return sortie
 
