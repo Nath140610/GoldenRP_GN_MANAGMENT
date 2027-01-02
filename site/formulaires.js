@@ -264,10 +264,12 @@ async function lancer() {
   try { r = await api('serveurs'); }
   catch (e) {
     if (e.code === 401) return location.replace(connexion());
-    dire(e.message, e.code !== 503);
-    if (e.code === 503) setTimeout(lancer, 3000);
+    if (!encore(e)) return dire(e.message, true);
+    dire('Le bot redémarre, la page va s\'ouvrir toute seule…');
+    setTimeout(lancer, 3000);
     return;
   }
+  dire('');
   $('equipes').href = '/' + location.hash;
   if (!r.serveurs.length) {
     document.body.classList.add('sans-serveur');

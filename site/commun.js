@@ -11,13 +11,15 @@ function el(balise, props = {}, ...enfants) {
 async function api(chemin, methode = 'GET', corps) {
   let r;
   try {
-    r = await fetch('/api/' + chemin, { method: methode, body: corps && JSON.stringify(corps),
+    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? AbortSignal.timeout(20e3) : undefined, body: corps && JSON.stringify(corps),
       headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' } });
-  } catch { throw Error('Le site ne répond plus, réessaie dans un instant'); }
+  } catch { throw Object.assign(Error('Le site ne répond plus, réessaie dans un instant'), { code: 0 }); }
   if (r.ok && r.headers.get('Content-Type').startsWith('image/')) return r.blob();
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(Error(d.erreur || 'Erreur du bot'), { code: r.status });
   return d;
 }
+// Bot qui redémarre, coupure ou site trop lent : la page réessaie toute seule.
+const encore = e => e.code === 0 || e.code >= 500;
 const connexion = () => '/connexion?vers=' + encodeURIComponent(location.pathname.replace(/^\/demande?(?=\/|$)/i, '/demande') + location.search);
 const quand = s => new Date(s * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });

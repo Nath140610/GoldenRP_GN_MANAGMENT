@@ -227,10 +227,11 @@ addEventListener('scroll', () => { $('bulle').hidden = true; }, { passive: true 
 let largeur = innerWidth, minuteur;
 addEventListener('resize', () => { if (innerWidth !== largeur && donnees) { largeur = innerWidth; clearTimeout(minuteur); minuteur = setTimeout(dessiner, 120); } });
 (async function lancer() {
-  try { await charger(); }
+  try { await charger(); dire(''); }
   catch (e) {
     if (e.code === 401) return location.replace('/connexion?vers=/admin');
-    dire(e.message, e.code !== 503);
-    if (e.code === 503) setTimeout(lancer, 3000);
+    if (!encore(e)) return dire(e.message, true);
+    dire('Le bot redémarre, la page va s\'ouvrir toute seule…');
+    setTimeout(lancer, 3000);
   }
 })();

@@ -76,6 +76,7 @@ class Site:
         self.signature = hashlib.sha256(b"session:" + self.secret.encode()).digest()
         self.dessins = asyncio.Semaphore(2)
         self.fixe = {}
+        self.visites = set()  # visites en cours d'enregistrement
 
     def brancher(self, bot):
         bot.site = self
@@ -155,6 +156,8 @@ class Site:
 
     async def arreter(self):
         await self.lanceur.cleanup()
+        if self.visites:
+            await asyncio.wait(self.visites, timeout=5)
 
     # ------------------------------------------------------------ accès
 
@@ -177,7 +180,10 @@ class Site:
         except ValueError as e:
             reponse = web.json_response({"erreur": str(e)}, status=400)
         if request.path == "/api/etat" or request.path.startswith("/api/serveurs"):
-            await self.noter_visite(request["uid"])
+            # Sans attendre la base : si elle est lente, la page s'affiche quand même.
+            tache = asyncio.create_task(self.noter_visite(request["uid"]))
+            self.visites.add(tache)
+            tache.add_done_callback(self.visites.discard)
         reponse.headers.setdefault("Cache-Control", "no-store")
         reponse.headers["Content-Security-Policy"] = CSP
         reponse.headers["X-Content-Type-Options"] = "nosniff"

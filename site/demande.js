@@ -60,6 +60,10 @@ async function ouvrir() {
   } catch (e) {
     if (e.code === 401) return montrer(message('Connecte-toi pour répondre', 'Le staff saura ainsi qui écrit. Le site ne lit que ton identité Discord.',
       el('a', { className: 'btn fort grand', href: connexion(), textContent: 'Se connecter avec Discord' })));
+    if (encore(e)) {
+      setTimeout(ouvrir, 3000);
+      return montrer(message('Le bot redémarre', 'La page va s\'ouvrir toute seule dans un instant.'));
+    }
     montrer(message('Impossible d\'ouvrir la page', e.message, el('button', { className: 'btn', textContent: 'Réessayer', onclick: () => location.reload() })));
   }
 }

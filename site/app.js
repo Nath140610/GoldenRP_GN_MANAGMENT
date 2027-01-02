@@ -19,7 +19,8 @@ function el(balise, props = {}, ...enfants) {
 async function api(chemin, methode = 'GET', corps) {
   let r;
   try {
-    r = await fetch('/api/' + chemin, { method: methode, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
+    // Une lecture sans réponse est abandonnée au bout de 20 s : elle sera relancée, la page ne reste pas figée.
+    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? AbortSignal.timeout(20e3) : undefined, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
       body: corps && JSON.stringify(corps) });
   } catch { throw Error('Le site ne répond plus, réessaie dans un instant'); }
   const d = await r.json().catch(() => ({}));
@@ -630,8 +631,11 @@ async function lancer() {
   try {
     etat = await api('etat');
   } catch (e) {
-    dire(e.message, e.code !== 503);
-    if (e.code === 503) setTimeout(lancer, 3000); // le bot se connecte encore à Discord
+    if (e.code === 401 && !cle) return location.replace('/connexion'); // session terminée
+    // Bot qui redémarre, coupure ou site trop lent : on réessaie tout seul. Seul un vrai refus (4xx) s'arrête là.
+    const encore = !e.code || e.code >= 500;
+    $('charge').textContent = encore ? 'Le bot redémarre, la page va s\'ouvrir toute seule…' : e.message;
+    if (encore) setTimeout(lancer, 3000);
     return;
   }
   $('sortir').hidden = !etat.en_ligne;

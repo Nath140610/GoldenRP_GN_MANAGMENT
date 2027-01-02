@@ -34,7 +34,10 @@ select.champ option { background: var(--carte); }
 
 /* ---- éditeur */
 .editeur { height: 100vh; overflow: hidden; display: grid; grid-template: 64px minmax(0, 1fr) / 272px minmax(0, 1fr) clamp(380px, 34vw, 640px); }
-.attente > :not(header), .aucun > :not(header, #rien) { visibility: hidden; }
+.attente .fin, .attente #bots, body:not(.attente) #charge { display: none; }
+#charge { position: fixed; inset: 40vh 24px auto; margin: 0; text-align: center; color: var(--second); animation: charge .2s .6s backwards; }
+@keyframes charge { from { opacity: 0; } }
+.attente > :not(header, #charge), .aucun > :not(header, #rien) { visibility: hidden; }
 .editeur #rien { display: none; }
 .aucun #rien { display: block; position: fixed; inset: 30vh 24px auto; text-align: center; }
 #rien p { margin: 8px auto 24px; max-width: 560px; color: var(--second); white-space: pre-line; overflow-wrap: anywhere; }
