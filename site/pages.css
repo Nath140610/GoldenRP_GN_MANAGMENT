@@ -80,10 +80,15 @@ dd ul { padding-left: 20px; }
 .partie { margin-top: 48px; padding-bottom: 10px; border-bottom: 1px solid var(--filet); font-size: 24px; } .partie + .question { margin-top: 24px; }
 .avis { margin-top: 20px; padding: 12px 16px; border: 1px solid var(--filet); border-radius: 8px; color: var(--second); font-size: 15px; } .avis.vu { border-color: var(--alerte); color: var(--texte); } form > .avis.vu { position: sticky; top: 8px; z-index: 2; background: var(--carte); }
 .suite { margin-top: 24px; } .demande .indice a { color: var(--ciel); }
-/* pompiers : rouge engin, et la bande jaune, argent, jaune de la tenue de feu */
-.demande[data-bot=pompiers] { --ciel: #a81820; } .demande[data-bot=pompiers] .tetiere { background: #a81820; }
-.demande[data-bot=pompiers] .btn.fort { background: #a81820; } .demande[data-bot=pompiers] .btn.fort:hover:not(:disabled) { background: #8c121a; }
-.demande[data-bot=pompiers] .marquage { background: linear-gradient(90deg, #e2ea28 0 20px, #e2e6ea 20px 66px, #e2ea28 66px 86px, transparent 86px); }
+/* le style de chaque unité, comme sur sa bannière Discord */
+.demande[data-style] .tetiere, .demande[data-style] .btn.fort { background: var(--unite); } .demande[data-style] .btn.fort:hover:not(:disabled) { background: var(--unite-vif); }
+.demande[data-style=gendarmerie] { --unite: #131e38; --unite-vif: #22314f; }
+.demande[data-style=gign] { --unite: #101214; --unite-vif: #2b3036; --ciel: #7d5f22; }
+.demande[data-style=gign] .marquage { background: linear-gradient(90deg, #4a5058 0 46px, transparent 46px 56px, #e6e8ea 56px 70px, transparent 70px 78px, #c6a058 78px 90px, transparent 90px); }
+.demande[data-style=police] { --unite: #1b3c9e; --unite-vif: #16317f; --ciel: #1b3c9e; }
+.demande[data-style=police] .marquage { background: linear-gradient(90deg, #fff 0 52px, transparent 52px 64px, #d8303a 64px); }
+.demande[data-style=pompiers] { --unite: #a81820; --unite-vif: #8c121a; --ciel: #a81820; }
+.demande[data-style=pompiers] .marquage { background: linear-gradient(90deg, #e2ea28 0 20px, #e2e6ea 20px 66px, #e2ea28 66px 86px, transparent 86px); }
 form > .erreur { margin: 24px 0 12px; min-height: 1.45em; }
 .message { padding: 24px; border: 1px solid var(--filet); border-radius: 12px; margin-bottom: 24px; }
 .message p { margin-top: 8px; color: var(--second); white-space: pre-wrap; overflow-wrap: anywhere; }

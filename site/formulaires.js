@@ -1,7 +1,7 @@
 const TYPES = { court: 'Texte court', long: 'Texte long', choix: 'QCM, une seule réponse', cases: 'QCM, plusieurs réponses' };
 const STATUTS = { attente: 'En attente', acceptee: 'Acceptées', refusee: 'Refusées' };
 const VUES = ['demandes', 'formulaires', 'groupe', 'mandats', 'rapports'];
-let serveur, formulaires = [], salons = [], demandes = [], nombres = {}, statut = 'attente', vue = 'demandes';
+let styles = {}, serveur, formulaires = [], salons = [], demandes = [], nombres = {}, statut = 'attente', vue = 'demandes';
 let f = null, modifie = false, tour = 0;
 const neuf = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), o => o.toString(16).padStart(2, '0')).join('');
 const base = () => `serveurs/${serveur}/`;
@@ -97,6 +97,8 @@ function editer() {
   const titre = el('input', { className: 'champ', id: 'f-titre', value: f.titre, maxLength: 60, oninput: () => { f.titre = titre.value; toucher(); } });
   const texte = el('textarea', { className: 'champ', id: 'f-texte', value: f.texte, maxLength: 1500, placeholder: 'Les conditions pour postuler, par exemple', oninput: () => { f.texte = texte.value; toucher(); } });
   const ouvert = el('input', { type: 'checkbox', checked: f.ouvert, onchange: () => { f.ouvert = ouvert.checked; toucher(); } });
+  const style = el('select', { className: 'champ', id: 'f-style', onchange: () => { f.style = style.value || null; toucher(); } }, el('option', { value: '', textContent: 'Automatique, selon le nom' }), ...Object.entries(styles).map(([v, t]) => el('option', { value: v, textContent: t })));
+  style.value = f.style || '';
   const surveiller = el('input', { type: 'checkbox', checked: f.surveiller, onchange: () => { f.surveiller = surveiller.checked; toucher(); } });
   const options = premier => [el('option', { value: '', textContent: premier }), ...salons.map(s => el('option', { value: s.id, textContent: '# ' + s.nom }))];
   const alerte = el('select', { className: 'champ', id: 'f-alerte', onchange: () => { f.alerte = alerte.value || null; toucher(); } }, ...options('Ne pas prévenir'));
@@ -120,6 +122,7 @@ function editer() {
     el('div', { className: 'bloc' },
       el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-titre', textContent: 'Nom' }), titre),
       el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-texte', textContent: 'Présentation' }), texte),
+      el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-style', textContent: 'Style du bouton et de la page' }), style),
       el('label', { className: 'coche' }, ouvert, el('span', { textContent: 'Les membres peuvent répondre' })),
       el('label', { className: 'coche' }, surveiller, el('span', { textContent: 'Signaler au staff si la personne quitte la page' }))),
     el('h3', { textContent: 'Questions' }), el('div', { id: 'questions' }),
@@ -293,7 +296,7 @@ async function montrer(v) {
     if (v === 'demandes') return await chargerDemandes();
     const n = tour, r = await api(base() + 'formulaires');
     if (n !== tour) return;
-    formulaires = r.formulaires; salons = r.salons;
+    formulaires = r.formulaires; salons = r.salons; styles = r.styles;
     if (v === 'groupe') return groupe(r.groupe);
     if (v === 'mandats') return mandats(r.mandat);
     if (v === 'rapports') return rapports(r.rapport);

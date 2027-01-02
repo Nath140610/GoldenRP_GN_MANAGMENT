@@ -34,6 +34,7 @@ class Theme:
     clair: tuple = CLAIR  # texte secondaire, sur le drap
     bandes: tuple = ((46, 10, CIEL), (22, 8, FEUILLE), (14, 0, ROUGE))
     ecusson: Path = ECUSSON
+    viseur: tuple | None = None  # réticule en filigrane derrière les bandes
 
 
 GENDARMERIE = Theme()
@@ -41,6 +42,15 @@ GENDARMERIE = Theme()
 POMPIERS = Theme((168, 24, 32), (168, 24, 32), (168, 24, 32), (255, 214, 210),
                  ((20, 5, (226, 234, 40)), (46, 5, (226, 230, 234)), (20, 0, (226, 234, 40))),
                  LOGOS / "pompiers.png")
+# Noir d'intervention, acier et or du brevet, avec un réticule.
+GIGN = Theme((16, 18, 20), (74, 80, 88), (74, 80, 88), (168, 174, 182),
+             ((46, 10, (74, 80, 88)), (14, 8, (230, 232, 234)), (12, 0, (198, 160, 88))),
+             LOGOS / "gign.png", (46, 51, 57))
+POLICE = Theme((27, 60, 158), (27, 60, 158), (27, 60, 158), (198, 212, 246),
+               ((52, 12, FEUILLE), (28, 0, ROUGE)), LOGOS / "police.png")
+# Les styles qu'on peut donner à un formulaire : nom, thème, couleur du liseré dans Discord.
+STYLES = {"gendarmerie": ("Gendarmerie", GENDARMERIE, CIEL), "gign": ("GIGN", GIGN, (198, 160, 88)),
+          "police": ("Police nationale", POLICE, (52, 92, 214)), "pompiers": ("Pompiers", POMPIERS, (216, 48, 58))}
 
 E = 2  # suréchantillonnage : on dessine en double puis on réduit
 
@@ -341,9 +351,20 @@ class Promu:
 PROMUS_PAR_IMAGE = 5
 
 
+def reticule(img, cx, cy, r, couleur):
+    d = ImageDraw.Draw(img)
+    for rayon in (r, r * .55):
+        d.ellipse([(c + s * rayon) * E for s in (-1, 1) for c in (cx, cy)], outline=couleur, width=3 * E)
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        d.line([(c + k * v) * E for k in (r * .3, r * 1.3) for c, v in ((cx, dx), (cy, dy))],
+               fill=couleur, width=3 * E)
+
+
 def en_tete(img, h, icone, gros, petit, th=GENDARMERIE):
     """Bandeau du service : écusson, titre et marquage."""
     tissu(img, 0, 0, L, h, th)
+    if th.viseur:
+        reticule(img, 985, h / 2, 148, th.viseur)
     bandes(img, 898, 0, h, th=th)
     ecusson(img, icone, BANDE / 2 + 6, h / 2, 132, th)
     d, gros, taille = ImageDraw.Draw(img), propre(gros), 70

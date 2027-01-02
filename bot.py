@@ -38,6 +38,7 @@ DELAI_ANNONCE = 60  # le temps de corriger une erreur avant l'annonce
 # de salon est unique dans Discord : les autres serveurs ne sont donc pas concernés.
 SALON_MATRICULES = 1588190848540086406
 MUET = discord.AllowedMentions.none()
+DESSIN = 2  # à augmenter pour refaire les messages des formulaires déjà postés
 
 
 # ---------------------------------------------------------------- premier lancement
@@ -218,6 +219,7 @@ class Bot(discord.Client):
                 continue
             self.programmer(g)
             self.surveiller(g)  # une annonce restée en attente avant un redémarrage
+        await self.refaire_messages()
         if not self.releve:
             self.releve = asyncio.create_task(self.relever())
         if not self.pret and not self.site.en_ligne and self.service is services.GENDARMERIE:  # pas à chaque reconnexion
@@ -443,46 +445,81 @@ class Bot(discord.Client):
     def lien_formulaire(self, guild, f):
         return f"{self.site.url}/demande/{guild.id}/{f['id']}{self.site.suffixe(self.service)}"
 
-    async def publier_formulaire(self, guild, f, salon):
-        """Poste le bouton du formulaire, ou met à jour le message déjà présent dans ce salon."""
+    async def banniere(self, guild, f, nom):
+        """L'image d'un formulaire à son style, et la couleur qui va avec."""
+        code = formulaires.style(f, self.service.code)
+        _, theme, couleur = rendu.STYLES[code]
+        # Le logo du serveur reste sur le style du bot ; une autre unité porte son propre écusson.
+        icone = await self.image(guild.icon) if code == self.service.code else None
+        image = await asyncio.to_thread(rendu.bandeau, f["titre"], guild.name, icone, theme)
+        return (ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}", description=f["titre"])),
+                discord.File(image, nom), discord.Colour.from_rgb(*couleur))
+
+    async def message_formulaire(self, guild, f):
+        """La vue et les images du message. `f` : un formulaire, le rapport ou le message groupé."""
+        galerie, fichier, couleur = await self.banniere(guild, f, "formulaire.png")
+        elements, fichiers, suite = [galerie], [fichier], []
+        if f["texte"]:
+            elements.append(ui.TextDisplay(f["texte"]))
+        if "formulaires" in f:  # plusieurs formulaires : chacun sa bannière, et son bouton dessous
+            connus = {x["id"]: x for x in self.base.conf(guild.id).get("formulaires", [])}
+            for n, x in enumerate([connus[i] for i in f["formulaires"] if i in connus], 1):
+                g, image, teinte = await self.banniere(guild, x, f"formulaire-{n}.png")
+                fichiers.append(image)
+                bouton = ui.ActionRow(ui.Button(label="Faire une demande", url=self.lien_formulaire(guild, x)))
+                suite.append(ui.Container(g, bouton if x["ouvert"] else ui.TextDisplay("Fermé pour le moment"),
+                                          accent_colour=teinte))
+        elif not f["ouvert"]:
+            elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
+        # Le rapport a son propre salon d'arrivée, un formulaire n'en a jamais.
+        elif f.get("arrivee"):  # le lien sert de secours quand l'hébergeur a endormi le bot
+            elements.append(ui.ActionRow(
+                ui.Button(label="Faire un rapport", custom_id="gn:rapport", style=discord.ButtonStyle.primary),
+                ui.Button(label="Par le site", url=f"{self.site.url}/rapport/{guild.id}")))
+        else:
+            elements.append(ui.ActionRow(ui.Button(label="Faire une demande",
+                                                   url=self.lien_formulaire(guild, f))))
+        vue = ui.LayoutView(timeout=None)
+        for c in (ui.Container(*elements, accent_colour=couleur), *suite):
+            vue.add_item(c)
+        return vue, fichiers
+
+    async def publier_formulaire(self, guild, f, salon, reposter=True):
+        """Poste le message du formulaire, ou met à jour celui déjà présent dans ce salon."""
         async with self.verrous.setdefault(("formulaire", guild.id, f["id"]), asyncio.Lock()):
-            image = await asyncio.to_thread(rendu.bandeau, f["titre"], guild.name,
-                                            await self.image(guild.icon), self.service.theme)
-            fichier = discord.File(image, "formulaire.png")
-            elements = [ui.MediaGallery(discord.MediaGalleryItem("attachment://formulaire.png",
-                                                                 description=f["titre"]))]
-            if f["texte"]:
-                elements.append(ui.TextDisplay(f["texte"]))
-            if "formulaires" in f:  # un seul message pour plusieurs formulaires
-                connus = {x["id"]: x for x in self.base.conf(guild.id).get("formulaires", [])}
-                elements.append(ui.Separator())  # un seul : Discord limite un message à 40 éléments
-                for x in (connus[i] for i in f["formulaires"] if i in connus):
-                    elements.append(ui.Section(f"### {x['titre']}", accessory=ui.Button(
-                        label="Faire une demande", url=self.lien_formulaire(guild, x)))
-                        if x["ouvert"] else ui.TextDisplay(f"### {x['titre']}\nFermé pour le moment"))
-            elif f["ouvert"]:
-                # Le rapport a son propre salon d'arrivée, un formulaire n'en a jamais.
-                if f.get("arrivee"):  # le lien sert de secours quand l'hébergeur a endormi le bot
-                    boutons = (ui.Button(label="Faire un rapport", custom_id="gn:rapport",
-                                         style=discord.ButtonStyle.primary),
-                               ui.Button(label="Par le site", url=f"{self.site.url}/rapport/{guild.id}"))
-                else:
-                    boutons = (ui.Button(label="Faire une demande",
-                                         url=self.lien_formulaire(guild, f)),)
-                elements.append(ui.ActionRow(*boutons))
-            else:
-                elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
-            vue, ancien = page(*elements), guild.get_channel(f.get("salon") or 0)
+            vue, fichiers = await self.message_formulaire(guild, f)
+            ancien = guild.get_channel(f.get("salon") or 0)
             if f.get("message") and ancien and ancien.id == salon.id:
                 try:
-                    await salon.get_partial_message(f["message"]).edit(view=vue, attachments=[fichier])
+                    await salon.get_partial_message(f["message"]).edit(view=vue, attachments=fichiers)
                     return
                 except discord.NotFound:  # message supprimé à la main : on en poste un neuf
-                    fichier.reset()
-            message = await salon.send(view=vue, file=fichier)
+                    if not reposter:
+                        return
+                    for x in fichiers:
+                        x.reset()
+            message = await salon.send(view=vue, files=fichiers)
             await self.retirer_formulaire(guild, f)
             f["salon"], f["message"] = salon.id, message.id
             await self.base.sauver(guild.id)
+
+    async def refaire_messages(self):
+        """Après un changement de dessin, refait une fois les messages déjà postés. Ils gardent leur
+        place, leur salon et leurs réglages ; ceux que le staff a supprimés ne reviennent pas."""
+        for g in list(self.guilds):
+            c = self.base.conf(g.id)
+            postes = [f for f in (*c.get("formulaires", []), c.get("groupe")) if f and f.get("message")]
+            if c.get("dessin") == DESSIN or not postes or self.en_pause(g):
+                continue
+            try:
+                for f in postes:
+                    salon = g.get_channel(f["salon"])
+                    if salon:
+                        await self.publier_formulaire(g, f, salon, reposter=False)
+                c["dessin"] = DESSIN
+                await self.base.sauver(g.id)
+            except Exception as e:  # réessayé au prochain démarrage
+                print(f"Formulaires non refaits sur {g.name} : {type(e).__name__} {e}")
 
     async def retirer_formulaire(self, guild, f):
         salon = guild.get_channel(f.get("salon") or 0)

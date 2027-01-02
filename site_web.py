@@ -43,9 +43,13 @@ STATIQUES = {
     "admin.js": SITE / "admin.js", "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
     "commun.js": SITE / "commun.js", "orbe.js": SITE / "orbe.js", "pages.css": SITE / "pages.css",
     "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
-    "logo.png": rendu.ECUSSON, "logo-pompiers.png": rendu.POMPIERS.ecusson, "exemple-pompiers.png": SITE / "exemple-pompiers.png", "barlow-500.woff2": POLICES / "barlow-500.woff2",
+    "logo.png": rendu.ECUSSON, "logo-pompiers.png": rendu.POMPIERS.ecusson,
+    "logo-gign.png": rendu.GIGN.ecusson, "logo-police.png": rendu.POLICE.ecusson, "exemple-pompiers.png": SITE / "exemple-pompiers.png", "barlow-500.woff2": POLICES / "barlow-500.woff2",
     "barlow-600.woff2": POLICES / "barlow-600.woff2",
 }
+
+LOGOS = {"gendarmerie": "logo.png", "gign": "logo-gign.png", "police": "logo-police.png",
+         "pompiers": "logo-pompiers.png"}
 
 # Le bot visé par la requête en cours : chaque requête a son propre contexte.
 MOTEUR = contextvars.ContextVar("moteur")
@@ -623,8 +627,12 @@ class Site:
         # Une réponse du staff n'est montrée qu'à la personne connectée, jamais sur un simple pseudo.
         d = membre and await self.moteur.base.derniere(guild.id, f["id"], membre.id)
         ouvert = f["ouvert"] and not self.moteur.en_pause(guild)
+        service = self.moteur.service
+        style = formulaires.style(f, service.code)
         return web.json_response({
-            "serveur": guild.name, "icone": self.icone(guild),
+            "serveur": guild.name, "style": style,
+            "icone": (self.icone(guild) or "/s/" + service.logo) if style == service.code
+            else "/s/" + LOGOS[style],
             "membre": membre.display_name if membre else None, "titre": f["titre"], "texte": f["texte"],
             "ouvert": ouvert, "surveiller": f.get("surveiller", True), "questions": f["questions"] if ouvert else [],
             "derniere": d and {k: d.get(k) for k in ("statut", "motif", "cree")}})
@@ -797,6 +805,7 @@ class Site:
             "groupe": self.reglage_groupe(self.moteur.base.conf(guild.id)),
             "mandat": {"types": papiers.TYPES, "mesures": papiers.MESURES,
                        "signataire": staff.display_name[:40] if staff else ""},
+            "styles": {code: s[0] for code, s in rendu.STYLES.items()},
             "formulaires": [self.pour_site(f)
                             for f in self.moteur.base.conf(guild.id).get("formulaires", [])],
             "salons": [{"id": str(s.id), "nom": s.name} for s in guild.text_channels

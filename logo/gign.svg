@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#101214"/>
+  <circle cx="512" cy="512" r="447" fill="none" stroke="#343A41" stroke-width="10"/>
+  <rect x="507" y="60" width="10" height="130" fill="#343A41"/>
+  <rect x="507" y="834" width="10" height="130" fill="#343A41"/>
+  <rect x="60" y="507" width="90" height="10" fill="#343A41"/>
+  <rect x="874" y="507" width="90" height="10" fill="#343A41"/>
+  <path d="M0 712L1024 532V602L0 782Z" fill="#4A5058"/>
+  <path d="M0 794L1024 614V638L0 818Z" fill="#E6E8EA"/>
+  <path d="M0 830L1024 650V670L0 850Z" fill="#C6A058"/>
+  <text x="512" y="530" text-anchor="middle" font-family="Bahnschrift" font-weight="700" font-size="300" fill="#FFFFFF">GIGN</text>
+</svg>

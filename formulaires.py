@@ -4,10 +4,12 @@ import copy
 import re
 
 import modeles
+import rendu
 
 IDENT = r"[a-z0-9]{1,32}"
 TYPES = ("court", "long", "choix", "cases")
 MAX_FORMULAIRES, MAX_QUESTIONS, MAX_OPTIONS = 10, 20, 12
+MAX_GROUPE = 9  # une image chacun, plus celle du titre : Discord en accepte dix par message
 LONGUEURS = {"court": 200, "long": 2000}
 STATUTS = {"attente": "En attente", "acceptee": "Acceptée", "refusee": "Refusée"}
 
@@ -19,6 +21,17 @@ def ligne(brut, maxi):
 def paragraphe(brut, maxi):
     lignes = [" ".join(l.split()) for l in str(brut or "").splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lignes)).strip()[:maxi]
+
+
+def style(f, service):
+    """Le style choisi par le staff, sinon celui que son nom évoque, sinon celui du bot."""
+    if f.get("style") in rendu.STYLES:
+        return f["style"]
+    for code, mots in (("gign", r"gign"), ("police", r"police|pn"), ("pompiers", r"pompiers?|sapeurs?|sp"),
+                       ("gendarmerie", r"gendarme(rie)?s?|gn")):
+        if re.search(rf"\b({mots})\b", f["titre"], re.I):
+            return code
+    return service
 
 
 def valider(brut, ident):
@@ -61,6 +74,7 @@ def valider(brut, ident):
     return {"id": ident, "titre": titre, "texte": paragraphe(brut.get("texte"), 1500),
             "ouvert": bool(brut.get("ouvert")), "questions": questions,
             "surveiller": bool(brut.get("surveiller", True)),
+            "style": brut["style"] if brut.get("style") in tuple(rendu.STYLES) else None,
             "alerte": int(alerte) if alerte.isdigit() else None}
 
 
@@ -83,6 +97,8 @@ def valider_groupe(brut, liste):
     choisis = [i for i in dict.fromkeys(choisis) if i in connus]
     if not choisis:
         raise ValueError("Choisis au moins un formulaire")
+    if len(choisis) > MAX_GROUPE:
+        raise ValueError(f"{MAX_GROUPE} formulaires au maximum dans un message")
     titre = ligne(brut.get("titre"), 60)
     if not titre:
         raise ValueError("Donne un titre au message")

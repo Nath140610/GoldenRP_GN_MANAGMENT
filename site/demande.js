@@ -85,6 +85,7 @@ async function ouvrir() {
     const f = await api(chemin), d = f.derniere;
     $('titre').textContent = document.title = f.titre; $('lieu').textContent = f.serveur;
     $('icone').src = f.icone || LOGO;
+    if (f.style) document.body.dataset.style = f.style;
     if (d?.statut === 'attente') return montrer(message('Ta demande est en attente', `Envoyée le ${quand(d.cree)}. Tu recevras la réponse en message privé Discord.`));
     const avant = d && el('section', { className: 'message ' + d.statut },
       el('h2', { textContent: d.statut === 'acceptee' ? 'Ta dernière demande est acceptée' : 'Ta dernière demande est refusée' }),

@@ -97,6 +97,9 @@ appareil ne se voit pas. Une case du formulaire coupe ce suivi.
 L'onglet **Message groupé** réunit plusieurs formulaires dans un seul message Discord, avec un bouton pour chacun. Il
 se met à jour quand un formulaire change de nom, ferme ou est supprimé.
 
+Chaque formulaire a un style (Gendarmerie, GIGN, Police nationale, Pompiers) pour sa bannière Discord et sa page,
+deviné d'après son nom ou choisi par le staff.
+
 Les questionnaires Gendarmerie et GIGN de `modeles.py` sont ajoutés une seule fois au serveur de la gendarmerie.
 
 ## Ordre des grades
