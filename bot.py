@@ -683,11 +683,11 @@ class Bot(discord.Client):
         for g in list(self.guilds):
             c = self.base.conf(g.id)
             salon = g.get_channel(c.get("rapport", {}).get("arrivee") or 0)
-            if c.get("papier") or not salon or self.en_pause(g):
+            if c.get("papier") == 2 or not salon or self.en_pause(g):
                 continue
             try:
-                anciens = [m async for m in salon.history(limit=2000)
-                           if m.author.id == self.user.id and nom_image(image_de(m)) == "rapport.png"]
+                miens = [m async for m in salon.history(limit=2000) if m.author.id == self.user.id]
+                anciens = [m for m in miens if nom_image(image_de(m)) == "rapport.png"]
                 icone, rates = await self.image(g.icon), 0
                 for n, m in enumerate(reversed(anciens)):
                     try:
@@ -698,10 +698,10 @@ class Bot(discord.Client):
                         rates += 1
                         print(f"Rapport {m.id} non refait : {type(e).__name__} {e}")
                     await asyncio.sleep(PAUSE_RAPPORTS)
-                if anciens:
-                    print(f"Rapports refaits sur {g.name} : {len(anciens) - rates} sur {len(anciens)}")
+                print(f"Rapports refaits sur {g.name} : {len(anciens) - rates} sur {len(anciens)}, "
+                      f"{len(miens)} messages du bot dans le salon")
                 if not rates:
-                    c["papier"] = True
+                    c["papier"] = 2
                     await self.base.sauver(g.id)
             except Exception as e:  # réessayé au prochain démarrage
                 print(f"Rapports non refaits sur {g.name} : {type(e).__name__} {e}")
@@ -1111,6 +1111,7 @@ async def principal(token):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(line_buffering=True)  # chaque ligne arrive tout de suite dans le journal
     if "--apercu" in sys.argv:
         apercu()
         sys.exit()
