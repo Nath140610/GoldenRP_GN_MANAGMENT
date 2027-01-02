@@ -40,7 +40,7 @@ DELAI_ANNONCE = 60  # le temps de corriger une erreur avant l'annonce
 SALON_MATRICULES = 1588190848540086406
 MUET = discord.AllowedMentions.none()
 PAUSE_RAPPORTS = 2  # secondes entre deux anciens rapports refaits
-DESSIN = 3  # à augmenter pour refaire les messages des formulaires déjà postés
+DESSIN = 4  # à augmenter pour refaire les messages des formulaires déjà postés
 
 
 # ---------------------------------------------------------------- premier lancement
@@ -457,7 +457,10 @@ class Bot(discord.Client):
         _, theme, couleur = rendu.STYLES[code]
         # Le logo du serveur reste sur le style du bot ; une autre unité porte son propre écusson.
         icone = await self.image(guild.icon) if code == self.service.code else None
-        image = await asyncio.to_thread(rendu.bandeau, f["titre"], guild.name, icone, theme)
+        if f.get("arrivee"):  # le rapport
+            image = await asyncio.to_thread(papiers.affiche, guild.name, await self.image(guild.icon), self.service.code)
+        else:
+            image = await asyncio.to_thread(rendu.bandeau, f["titre"], guild.name, icone, theme)
         return (ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}", description=f["titre"])),
                 discord.File(image, nom), discord.Colour.from_rgb(*couleur))
 
@@ -479,6 +482,9 @@ class Bot(discord.Client):
             elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
         # Le rapport a son propre salon d'arrivée, un formulaire n'en a jamais.
         elif f.get("arrivee"):
+            elements.append(ui.TextDisplay(
+                "Choisis ton nom, montre l'endroit sur la carte et raconte l'intervention.\n"
+                "-# Pas besoin de te connecter : le bot t'envoie un code en message privé."))
             elements.append(ui.ActionRow(ui.Button(label="Faire un rapport", url=self.lien_rapport(guild))))
         else:
             elements.append(ui.ActionRow(ui.Button(label="Faire une demande",
@@ -522,6 +528,7 @@ class Bot(discord.Client):
                         await self.publier_formulaire(g, f, salon, reposter=False)
                 c["dessin"] = DESSIN
                 await self.base.sauver(g.id)
+                print(f"Messages refaits sur {g.name} : {len(postes)}")
             except Exception as e:  # réessayé au prochain démarrage
                 print(f"Formulaires non refaits sur {g.name} : {type(e).__name__} {e}")
 

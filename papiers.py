@@ -460,7 +460,7 @@ def plan(f, pap, point, x, y, large):
 
 
 def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur="", grade="",
-            service="gendarmerie", k=1.0):
+            service="gendarmerie", k=1.0, a_plat=False):
     """Le rapport en photo : formulaire imprimé, rempli à la machine, avec la photo de son auteur.
     `r` : un rapport vérifié. Celui des pompiers a une `nature` et des `victimes`, celui de la
     gendarmerie un `contrevenant`, une `amende` et un `matricule`."""
@@ -537,7 +537,56 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur=""
     cacheter(f, pap, serveur, *CORPS[service][1:], MARGE + 400, bas - 50)
     signer(f, pap, auteur, L - MARGE - 190, bas + 130, 380)
     pied_rapport(f, numero)
+    if a_plat:
+        return f.img
     return poser(f.img, k, pap, photo(avatar, auteur, k, pap))
+
+
+# Ce qu'on voit sur l'affiche du bouton. Le bas de la feuille, avec la signature, est coupé.
+EXEMPLE = {"date": "2027-01-02", "heure": "21:40", "lieu": "", "point": {"x": .47, "y": .52}, "matricule": "",
+           "contrevenant": "Nom de la personne", "amende": 750, "nature": "Accident de la route", "victimes": "",
+           "faits": "Arrivée sur place à 21 h 40. La route a été fermée dans les deux sens et les témoins ont "
+                    "été entendus.\nLes véhicules ont été dégagés, puis la circulation a repris normalement. "
+                    "Aucune autre personne n'a été trouvée dans le secteur.\nFin de l'intervention à 22 h 15."}
+
+
+def affiche(nom_serveur, icone=None, service="gendarmerie"):
+    """L'image du bouton « Faire un rapport » : la carte du jeu, un rapport posé dessus, et le
+    titre sur le drap du service, coupé par son marquage."""
+    th, e, l, h = rendu.STYLES[service][1], rendu.E, rendu.L, 600
+    with Image.open(CARTE) as carte:
+        fond = carte.convert("RGB").crop((560, 150, 1260, 512)).resize((l * e, h * e), Image.LANCZOS)
+    fond = ImageEnhance.Brightness(ImageEnhance.Color(fond).enhance(.7)).enhance(.62)
+
+    k = .74
+    logo = icone or th.ecusson.read_bytes()
+    page = rapport(EXEMPLE, "2027-0001", "GN", None, None, icone, nom_serveur, "", service, k, True).convert("RGBA")
+    pap = papier(nom_serveur, "affiche", "1")
+    attacher(page, "trombone", k, pap, 0, photo(logo, "GN", k, pap))
+    page = page.rotate(-5, Image.BICUBIC, expand=True)
+    x, y = l * e - page.width + 44, 72
+    for decal, flou, force in ((26, 30, .6), (6, 6, .5)):
+        o = Image.new("L", fond.size, 0)
+        o.paste(page.getchannel("A"), (x + decal // 2, y + decal))
+        fond.paste((6, 8, 12), (0, 0), o.filter(ImageFilter.GaussianBlur(flou)).point(lambda v: int(v * force)))
+    fond.paste(page, (x, y), page)
+
+    drap, masque, bas = Image.new("RGB", fond.size), Image.new("L", fond.size, 0), 430
+    rendu.tissu(drap, 0, 0, l, h, th)
+    large = sum(ep + vide for ep, vide, _ in th.bandes)
+    ImageDraw.Draw(masque).polygon([(0, 0), ((bas + h * .42 + large) * e, 0), ((bas + large) * e, h * e), (0, h * e)],
+                                   fill=255)
+    rendu.bandes(drap, bas, 0, h, th=th)
+    fond.paste((4, 6, 10), (0, 0), masque.filter(ImageFilter.GaussianBlur(16)).point(lambda v: int(v * .5)))
+    fond.paste(drap, (0, 0), masque)
+    rendu.ecusson(fond, icone, 56 + 56, 118, 112, th)
+    d = ImageDraw.Draw(fond)
+    rendu.ecrire(d, (56, 268), "Rapport", 74, rendu.FEUILLE)
+    rendu.ecrire(d, (56, 340), "d'intervention", 74, rendu.FEUILLE)
+    # Le drap se rétrécit vers le bas : le nom du serveur tient sur deux lignes au plus.
+    for i, ligne in enumerate(rendu.lignes(rendu.propre(nom_serveur), 31, 415, 2)):
+        rendu.ecrire(d, (56, 412 + i * 40), ligne, 31, th.clair, gras=False)
+    return rendu.exporter(fond, l, h)
 
 
 def reimprimer(ancienne, graine, n, auteur, avatar=None, icone=None, serveur="", service="gendarmerie",
