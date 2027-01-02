@@ -1,5 +1,5 @@
 """Papiers de service : le mandat rempli par le staff et le rapport d'intervention rempli par
-n'importe quel membre. Ici, la vérification de ce qui arrive du site et le dessin du mandat."""
+n'importe quel membre. Ici, la vérification de ce qui arrive du site et le dessin des feuilles."""
 import io
 import math
 import random
@@ -29,7 +29,7 @@ RAPPORTS = {"gendarmerie": [
     {"id": "contrevenant", "type": "court", "titre": "Nom de la personne sanctionnée", "requis": True, "max": 60},
     {"id": "amende", "type": "nombre", "titre": "Montant de l'amende, en euros", "requis": False,
      "max": 999999999},
-    {"id": "lieu", "type": "court", "titre": "Lieu", "requis": False, "max": 80},
+    {"id": "lieu", "type": "court", "titre": "Lieu", "requis": True, "max": 80},
     {"id": "faits", "type": "long", "titre": "Ce qu'il s'est passé", "requis": False, "max": 900},
 ], "pompiers": [
     {"id": "date", "type": "date", "titre": "Date", "requis": True},
@@ -39,13 +39,15 @@ RAPPORTS = {"gendarmerie": [
     {"id": "victimes", "type": "court", "titre": "Victimes et leur état", "requis": False, "max": 160},
     {"id": "faits", "type": "long", "titre": "Ce qu'il s'est passé", "requis": True, "max": 900},
 ]}
-# Les mêmes dans la fenêtre Discord, limitée à cinq champs : clé, nom, aide, requis, longueur, grand champ.
+# Les mêmes dans la fenêtre Discord, limitée à cinq champs. Chez les gendarmes il y en a six : le
+# matricule est retenu d'une fois sur l'autre, et la première fois la date se remplit seule. Clé, nom, aide, requis, longueur, grand champ.
 FENETRES = {"gendarmerie": (
     ("quand", "Date et heure", None, True, 30, False),
     ("matricule", "Ton matricule", None, True, 20, False),
+    ("lieu", "Lieu", None, True, 80, False),
     ("contrevenant", "Nom de la personne sanctionnée", None, True, 60, False),
     ("amende", "Montant de l'amende", "Laisse vide s'il n'y en a pas", False, 15, False),
-    ("faits", "Lieu et faits", "Facultatif", False, 900, True),
+    ("faits", "Ce qu'il s'est passé", "Facultatif", False, 900, True),
 ), "pompiers": (
     ("quand", "Date et heure", None, True, 30, False),
     ("nature", "Type d'intervention", "Incendie, accident, secours à une personne", True, 60, False),
@@ -117,11 +119,7 @@ def depuis_discord(saisie):
 def vers_discord(r):
     """L'inverse : un rapport déjà vérifié, prêt à être corrigé dans la fenêtre Discord."""
     quand = f"{date.fromisoformat(r['date']):%d/%m/%Y} {r['heure']}"
-    if "nature" in r:  # pompiers : chaque question a son champ
-        return {"quand": quand, **{k: r[k] for k in ("nature", "lieu", "victimes", "faits")}}
-    return {"quand": quand, "matricule": r["matricule"],
-            "contrevenant": r["contrevenant"], "amende": str(r["amende"] or ""),
-            "faits": "\n".join(x for x in (r["lieu"], r["faits"]) if x)[:900]}
+    return {"quand": quand, **{k: str(v or "") for k, v in r.items() if k not in ("date", "heure")}}
 
 
 def valider_rapport(brut, service="gendarmerie"):
@@ -172,10 +170,10 @@ def valider_mandat(brut, brouillon=False):
     return m
 
 
-# ---------------------------------------------------------------- le mandat, sur papier
+# ---------------------------------------------------------------- la feuille
 
 L, MARGE = 1240, 118
-PAPIER, NOIR, GRIS, TAMPON = (247, 245, 238), (28, 28, 32), (96, 96, 102), (38, 52, 132)
+NOIR, GRIS, TAMPON, REGLE = (28, 28, 32), (96, 96, 102), (38, 52, 132), (190, 188, 180)
 POLICES = {"titre": "Tinos-Bold.ttf", "texte": "Tinos-Regular.ttf", "frappe": "Courier-Regular.ttf",
            "frappe-gras": "Courier-Bold.ttf", "signature": "Signature.ttf"}
 
@@ -187,12 +185,37 @@ def lisible(texte):
                    and unicodedata.category(c)[0] in "LNPZMS").strip()
 
 
+class Papier:
+    """Ce qui rend chaque feuille unique. Les listes ont des longueurs différentes : deux papiers qui
+    se suivent ne partagent ni leur table, ni leurs plis, ni leur attache. Le reste est tiré au sort."""
+    TEINTES = (251, 250, 246), (248, 244, 231), (243, 234, 211), (240, 239, 234)
+    TABLES = "ardoise", "noyer", "cuir", "chene", "tole"
+    PLIS = "trois", "froisse", "deux", "coin", "croix", "lettre"
+    ATTACHES = "trombone", "trous", "agrafe", "scotch", "rien", "punaise", "trombone"
+    TRACES = "cafe", "rien", "gouttes", "jauni", "rien", "pouce", "cafe", "rien", "jauni"
+
+    def __init__(self, graine, n):
+        self.alea = a = random.Random(graine)
+        decal = random.Random(str(graine).split("|")[0]).randrange(900)  # chaque serveur a sa suite
+        self.table, self.pli, self.attache, self.trace = (
+            liste[(n + decal) % len(liste)] for liste in (self.TABLES, self.PLIS, self.ATTACHES, self.TRACES))
+        un, deux = a.sample(self.TEINTES, 2)
+        part = a.random()
+        self.teinte = tuple(round(x + (y - x) * part) for x, y in zip(un, deux))
+        self.angle = a.choice((-1, 1)) * a.uniform(.5, 1.7)
+
+
+def papier(serveur, genre, numero):
+    """Le même document redonne la même feuille : l'aperçu du mandat est celui qui part."""
+    return Papier(f"{serveur}|{genre}|{numero}", int(re.sub(r"\D", "", str(numero))[-9:] or 0))
+
+
 class Feuille:
     """Une page dessinée à l'échelle `k` : petite pour l'aperçu, pleine taille pour Discord."""
 
-    def __init__(self, hauteur, k):
+    def __init__(self, hauteur, k, pap):
         self.k, self.h = k, hauteur
-        self.img = Image.new("RGB", (round(L * k), round(hauteur * k)), PAPIER)
+        self.img = Image.new("RGB", (round(L * k), round(hauteur * k)), pap.teinte)
         self.d = ImageDraw.Draw(self.img)
 
     @staticmethod
@@ -219,7 +242,14 @@ def couper(texte, genre, taille, place):
     return rendu.couper(texte, lambda t: largeur(t, genre, taille), place)
 
 
-def encre(masque, couleur, force, graine):
+def tapuscrit(texte, place):
+    """Un long texte tapé à la machine. Des centaines de retours à la ligne feraient une page sans fin."""
+    texte = lisible(texte)
+    res = couper(texte, "frappe", 27, place)
+    return res if len(res) <= 36 else couper(" ".join(texte.split()), "frappe", 27, place)
+
+
+def encre(masque, couleur, force):
     """Encre de tampon : inégale, avec des manques, comme sur du vrai papier."""
     bruit = Image.effect_noise((max(2, masque.width // 3), max(2, masque.height // 3)), 90)
     bruit = bruit.resize(masque.size, Image.BILINEAR).point(lambda v: min(255, max(0, (v - 40) * 4)))
@@ -259,12 +289,46 @@ def tampon(tour, centre, jour, k):
     return m
 
 
+def rond(f, icone, ecusson, x, y, diam):
+    """Le logo du serveur, imprimé en rond ; celui du bot à défaut."""
+    t = round(diam * f.k)
+    logo = rendu.ouvrir(icone, t) or rendu.ouvrir(ecusson.read_bytes(), t)
+    masque = Image.new("L", (t * 2, t * 2), 0)
+    ImageDraw.Draw(masque).ellipse((0, 0, t * 2 - 1, t * 2 - 1), fill=255)
+    f.img.paste(logo, (round(x * f.k), round(y * f.k)), masque.resize((t, t), Image.LANCZOS))
+
+
+def cacheter(f, pap, tour, centre, couleur, x, y, jour=None):
+    """Un coup de tampon, jamais posé ni encré pareil."""
+    a = pap.alea
+    cachet = tampon(tour[:44], centre, (jour or aujourdhui()).strftime("%d.%m.%Y"), f.k).rotate(
+        a.uniform(-24, 18), Image.BICUBIC, expand=True)
+    calque = encre(cachet, couleur, a.uniform(.66, .9))
+    f.img.paste(calque, (round((x + a.uniform(-26, 26)) * f.k), round((y + a.uniform(-18, 18)) * f.k)), calque)
+
+
+def signer(f, pap, nom, x, y, place):
+    """La signature au stylo, centrée sur (x, y)."""
+    k, taille = f.k, 150
+    while taille > 60 and largeur(nom, "signature", taille) > place:
+        taille -= 6
+    griffe = Image.new("L", (round((place + 150) * k), round(260 * k)), 0)
+    ImageDraw.Draw(griffe).text((griffe.width / 2, griffe.height / 2), nom, fill=255, anchor="mm",
+                                font=f.police("signature", taille * k, nom), stroke_width=round(k))
+    griffe = griffe.rotate(pap.alea.uniform(2, 8), Image.BICUBIC)
+    f.img.paste(pap.alea.choice(((24, 30, 74), (20, 44, 120), (30, 30, 36))),
+                (round(x * k - griffe.width / 2), round(y * k - griffe.height / 2)),
+                griffe.point(lambda v: int(v * .92)))
+
+
+# ---------------------------------------------------------------- le mandat
+
 def mandat(m, numero, serveur, icone=None, k=1.0):
     """Le mandat en photo : feuille tapée à la machine, signée et tamponnée, posée sur un bureau."""
-    alea = random.Random(numero)
+    alea, pap = random.Random(numero), papier(serveur, "mandat", numero)
     place = L - 2 * MARGE
     serveur = lisible(serveur) or "Gendarmerie"
-    motif = couper(lisible(m["motif"]) or " ", "frappe", 27, place)
+    motif = tapuscrit(m["motif"], place)
     lignes = [(nom, couper(lisible(v) or " ", "frappe-gras", 29, place - 260)) for nom, v in (
         ("Visé", m["cible"]), ("Lieu", m["lieu"]),
         ("Date et heure", f"{en_lettres(m['date'])} à {m['heure'].replace(':', ' h ')}" if m["date"] else ""),
@@ -275,14 +339,10 @@ def mandat(m, numero, serveur, icone=None, k=1.0):
     corps = (430 + 40 * len(entree) + 30 + sum(38 * len(l) + 26 for _, l in lignes) + 90 + 38 * len(motif)
              + 90 + 44 * len(mesures))
     h = max(1754, corps + 470)
-    f = Feuille(h, k)
+    f = Feuille(h, k, pap)
 
     # En-tête
-    t = round(128 * k)
-    logo = rendu.ouvrir(icone, t) or rendu.ouvrir(rendu.ECUSSON.read_bytes(), t)
-    rond = Image.new("L", (t * 2, t * 2), 0)
-    ImageDraw.Draw(rond).ellipse((0, 0, t * 2 - 1, t * 2 - 1), fill=255)
-    f.img.paste(logo, (round(MARGE * k), round(92 * k)), rond.resize((t, t), Image.LANCZOS))
+    rond(f, icone, rendu.ECUSSON, MARGE, 92, 128)
     f.ecrire(MARGE + 156, 142, "GENDARMERIE", "titre", 40)
     nom = serveur
     while largeur(nom, "texte", 29) > 520:
@@ -306,7 +366,7 @@ def mandat(m, numero, serveur, icone=None, k=1.0):
             # La frappe n'est jamais parfaitement alignée.
             f.ecrire(MARGE + 260 + alea.uniform(-1, 1), y + alea.uniform(-1.5, 1.5), v, "frappe-gras", 29)
             y += 38
-        f.trait(MARGE, y - 20, L - MARGE, y - 20, 1, (190, 188, 180))
+        f.trait(MARGE, y - 20, L - MARGE, y - 20, 1, REGLE)
         y += 26
     y += 24
     f.ecrire(MARGE, y, "MOTIF", "titre", 28)
@@ -332,65 +392,378 @@ def mandat(m, numero, serveur, icone=None, k=1.0):
     jour = aujourdhui()
     f.ecrire(L - MARGE - 430, bas, f"Fait le {en_lettres(jour.isoformat())}", "texte", 29)
     f.ecrire(L - MARGE - 430, bas + 38, "Signature et cachet", "texte", 25, GRIS)
-    cachet = tampon(serveur[:44], "GN", jour.strftime("%d.%m.%Y"), k).rotate(
-        alea.uniform(-16, -7), Image.BICUBIC, expand=True)
-    f.img.paste(*(lambda c: (c, (round((L - MARGE - 790) * k), round((bas - 50) * k)), c))(
-        encre(cachet, TAMPON, .8, numero)))
+    cacheter(f, pap, serveur, "GN", TAMPON, L - MARGE - 790, bas - 50)
     nom = lisible(m["signataire"])
     if nom:
-        taille = 150
-        while taille > 60 and largeur(nom, "signature", taille) > 470:
-            taille -= 6
-        griffe = Image.new("L", (round(620 * k), round(260 * k)), 0)
-        ImageDraw.Draw(griffe).text((griffe.width / 2, griffe.height / 2), nom, fill=255, anchor="mm",
-                                    font=f.police("signature", taille * k, nom), stroke_width=round(k))
-        griffe = griffe.rotate(5, Image.BICUBIC)
-        f.img.paste((24, 30, 74), (round((L - MARGE - 540) * k), round((bas + 24) * k)),
-                    griffe.point(lambda v: int(v * .92)))
+        signer(f, pap, nom, L - MARGE - 230, bas + 154, 470)
         f.ecrire(L - MARGE - 430, bas + 236, nom, "frappe", 24)
-    f.trait(MARGE, h - 74, L - MARGE, h - 74, 1, (190, 188, 180))
+    f.trait(MARGE, h - 74, L - MARGE, h - 74, 1, REGLE)
     f.ecrire(MARGE, h - 44, "Document fictif, réservé au jeu de rôle", "texte", 22, GRIS)
     f.ecrire(L - MARGE, h - 44, f"{numero}, page 1 sur 1", "texte", 22, GRIS, "rs")
-    return poser(f.img, k, alea)
+    return poser(f.img, k, pap)
 
 
-def poser(page, k, alea):
-    """Grain, plis et ombre : la feuille a été pliée en trois puis posée sur un bureau."""
+# ---------------------------------------------------------------- le rapport
+
+CORPS = {"gendarmerie": ("GENDARMERIE", "GN", TAMPON), "pompiers": ("SAPEURS-POMPIERS", "SP", (158, 26, 34))}
+
+
+def entete_rapport(h, k, pap, service, serveur, icone):
+    """Le haut du formulaire, commun aux rapports neufs et aux anciens réimprimés."""
+    f, th = Feuille(h, k, pap), rendu.STYLES[service][1]
+    rond(f, icone, th.ecusson, MARGE, 78, 128)
+    f.ecrire(MARGE + 156, 126, CORPS[service][0], "titre", 40)
+    nom = serveur
+    while largeur(nom, "texte", 29) > 540:
+        nom = nom[:-2].rstrip("…") + "…"
+    f.ecrire(MARGE + 156, 168, nom, "texte", 29, GRIS)
+    f.ecrire(MARGE, 296, "RAPPORT D'INTERVENTION", "titre", 54)
+    y = 326
+    for ep, c in ((9, th.drap), *((4, c) for _, _, c in th.bandes if c != rendu.FEUILLE)):
+        f.trait(MARGE, y, L - MARGE, y, ep, c)
+        y += ep + 3
+    return f
+
+
+def pied_rapport(f, numero=""):
+    f.trait(MARGE, f.h - 74, L - MARGE, f.h - 74, 1, REGLE)
+    f.ecrire(MARGE, f.h - 44, "Document fictif, réservé au jeu de rôle", "texte", 22, GRIS)
+    if numero:
+        f.ecrire(L - MARGE, f.h - 44, f"Rapport {numero}", "texte", 22, GRIS, "rs")
+
+
+def photo(avatar, nom, k, pap):
+    """La photo de l'auteur, tirée sur papier brillant."""
+    cote, bord = round(204 * k), round(12 * k)
+    im = rendu.ouvrir(avatar, cote)
+    if im is None:
+        im = Image.new("RGB", (cote, cote), (214, 217, 222))
+        initiales = "".join(x[0] for x in nom.split()[:2]).upper()
+        ImageDraw.Draw(im).text((cote / 2, cote / 2), initiales, fill=(96, 104, 120), anchor="mm",
+                                font=Feuille.police("titre", 78 * k, initiales))
+    tirage = Image.new("RGBA", (cote + 2 * bord,) * 2, (252, 252, 250, 255))
+    tirage.paste(im, (bord, bord))
+    return tirage.rotate(pap.alea.choice((-1, 1)) * pap.alea.uniform(1, 5), Image.BICUBIC, expand=True)
+
+
+def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, serveur="", grade="",
+            service="gendarmerie", k=1.0):
+    """Le rapport en photo : formulaire imprimé, rempli à la machine, avec la photo de son auteur.
+    `r` : un rapport vérifié. Celui des pompiers a une `nature` et des `victimes`, celui de la
+    gendarmerie un `contrevenant`, une `amende` et un `matricule`."""
+    serveur = lisible(serveur) or CORPS[service][0].capitalize()
+    auteur = lisible(auteur) or "Sans nom"
+    pap, place = papier(serveur, "rapport", numero), L - 2 * MARGE
+    alea, montant = pap.alea, f"{r['amende']:,}".replace(",", " ") + " €" if r.get("amende") else "Aucune"
+    quand = [("Numéro", numero, .26), ("Date", en_lettres(r["date"]), .46),
+             ("Heure", r["heure"].replace(":", " h "), .28)]
+    lieu = ("Lieu", r["lieu"] or "Non précisé", 1)
+    if service == "pompiers":
+        grille = [quand, [("Type d'intervention", r["nature"], 1)], [lieu],
+                  [("Victimes", r["victimes"] or "Aucune", 1)]]
+    else:
+        grille = [quand, [("Personne sanctionnée", r["contrevenant"], .68), ("Amende", montant, .32)], [lieu]]
+    rangs = []
+    for n, rang in enumerate(grille):
+        taille = 38 if n == 1 else 29
+        cases = []
+        for nom, valeur, part in rang:
+            # Un montant énorme rétrécit, un nom très long passe à la ligne.
+            t = taille
+            while nom == "Amende" and t > 20 and largeur(montant, "frappe-gras", t) > part * place - 36:
+                t -= 2
+            cases.append((nom, couper(lisible(valeur) or " ", "frappe-gras", t, part * place - 36), part, t))
+        rangs.append((cases, 62 + max(len(v) * (t + 9) for _, v, _, t in cases)))
+    faits = tapuscrit(r["faits"], place) if r["faits"] else []
+    faits += [""] * (4 - len(faits))
+    h = max(1240, 372 + sum(x for _, x in rangs) + 92 + 42 * len(faits) + 420)
+    f = entete_rapport(h, k, pap, service, serveur, icone)
+
+    y = haut = 372
+    for cases, grand in rangs:
+        x = MARGE
+        for i, (nom, valeurs, part, t) in enumerate(cases):
+            if i:
+                f.d.rectangle((x * k, y * k, x * k + max(1, k), (y + grand) * k), fill=GRIS)
+            f.ecrire(x + 18, y + 32, nom, "texte", 24, GRIS)
+            for j, v in enumerate(valeurs):
+                # La frappe n'est jamais parfaitement alignée.
+                f.ecrire(x + 18 + alea.uniform(-1.5, 1.5), y + 44 + (j + 1) * (t + 5) + alea.uniform(-1.5, 1.5),
+                         v, "frappe-gras", t, (178, 30, 38) if nom == "Amende" and r["amende"] else NOIR)
+            x += part * place
+        y += grand
+        f.trait(MARGE, y, L - MARGE, y, 1, GRIS)
+    f.d.rectangle((MARGE * k, haut * k, (L - MARGE) * k, y * k), outline=NOIR, width=max(1, round(3 * k)))
+    y += 54
+    f.ecrire(MARGE, y, "DÉROULEMENT" if service == "pompiers" else "LES FAITS", "titre", 28)
+    y += 48
+    for l in faits:
+        f.trait(MARGE, y + 9, L - MARGE, y + 9, 1, REGLE)
+        f.ecrire(MARGE + alea.uniform(-1, 1), y + alea.uniform(-.8, .8), l, "frappe", 27)
+        y += 42
+
+    # L'auteur, le tampon et la signature, toujours au bas de la page
+    bas = h - 330
+    x = MARGE
+    if insigne:
+        galon = insignes.dessiner(insigne, round(112 * k))
+        f.img.paste(galon, (round(MARGE * k), round((bas + 2) * k)), galon)
+        x += 134
+    f.ecrire(x, bas + 24, "Rédigé par", "texte", 25, GRIS)
+    y = bas + 62
+    for v in couper(auteur, "frappe-gras", 29, 430 - (x - MARGE))[:2]:
+        f.ecrire(x, y, v, "frappe-gras", 29)
+        y += 36
+    sous = lisible(grade) if service == "pompiers" else f"Matricule {lisible(r['matricule'])}"
+    for v in couper(sous, "texte", 27, 430 - (x - MARGE))[:2] if sous else ():
+        f.ecrire(x, y, v, "texte", 27)
+        y += 32
+    f.ecrire(L - MARGE, bas + 24, "Signature et cachet", "texte", 25, GRIS, "rs")
+    cacheter(f, pap, serveur, *CORPS[service][1:], MARGE + 400, bas - 50)
+    signer(f, pap, auteur, L - MARGE - 190, bas + 130, 380)
+    pied_rapport(f, numero)
+    return poser(f.img, k, pap, photo(avatar, auteur, k, pap))
+
+
+def reimprimer(ancienne, graine, n, auteur, avatar=None, icone=None, serveur="", service="gendarmerie",
+               jour=None):
+    """Un rapport de l'ancien dessin, passé sur papier. Son texte n'existe que dans l'image : on
+    l'imprime tel quel, sans la bande ni l'en-tête de couleur."""
+    vieux = Image.open(io.BytesIO(ancienne)).convert("RGB")
+    if vieux.width != rendu.L or vieux.height < 480:
+        raise ValueError("Ce n'est pas un ancien rapport")
+    serveur = lisible(serveur) or CORPS[service][0].capitalize()
+    auteur = lisible(auteur) or "Sans nom"
+    corps = vieux.crop((rendu.X_NOM, 222, rendu.L - rendu.MARGE + 2, vieux.height - 58))
+    large = L - 2 * MARGE
+    corps = corps.resize((large, round(corps.height * large / corps.width)), Image.LANCZOS)
+    pap = Papier(f"{serveur}|ancien|{graine}", n)
+    h = max(1240, 352 + corps.height + 360)
+    f = entete_rapport(h, 1.0, pap, service, serveur, icone)
+    zone = (MARGE, 352, MARGE + large, 352 + corps.height)
+    f.img.paste(ImageChops.multiply(f.img.crop(zone), corps), zone[:2])
+    bas = h - 300
+    f.ecrire(L - MARGE, bas + 24, "Signature et cachet", "texte", 25, GRIS, "rs")
+    cacheter(f, pap, serveur, *CORPS[service][1:], MARGE + 380, bas - 50, jour)
+    signer(f, pap, auteur, L - MARGE - 190, bas + 130, 380)
+    pied_rapport(f)
+    return poser(f.img, 1.0, pap, photo(avatar, auteur, 1.0, pap))
+
+
+# ---------------------------------------------------------------- la photo de la feuille
+
+def voile(img, masque, force=1.0):
+    """Assombrit `img` selon un masque gris : blanc ne change rien."""
+    if force < 1:
+        masque = masque.point(lambda v: 255 - int((255 - v) * force))
+    return ImageChops.multiply(img, Image.merge("RGB", (masque,) * 3))
+
+
+def bruite(taille, sigma, plus):
+    return Image.effect_noise(taille, sigma).point(lambda v: min(255, max(0, v + plus)))
+
+
+def table(genre, grand, k, alea):
+    """Le meuble sous la feuille."""
+    l, h = grand
+    if genre in ("noyer", "chene"):
+        fond = Image.new("RGB", grand, (92, 62, 42) if genre == "noyer" else (176, 138, 96))
+        veines = bruite((max(2, l // 400), max(2, round(h / (5 * k)))), 46, 84).resize(grand, Image.BICUBIC)
+        fond = voile(fond, veines)
+        d = ImageDraw.Draw(fond)
+        y = alea.uniform(0, 260) * k
+        while y < h:  # joints entre les planches
+            d.line((0, y, l, y), fill=(34, 22, 15) if genre == "noyer" else (96, 72, 48), width=max(1, round(3 * k)))
+            y += 290 * k
+        return voile(fond, bruite(grand, 12, 112))
+    if genre == "cuir":
+        peau = bruite((round(l / (3 * k)), round(h / (3 * k))), 60, 92).resize(grand, Image.BICUBIC)
+        return voile(Image.new("RGB", grand, alea.choice(((38, 66, 54), (84, 36, 34), (34, 46, 78)))), peau)
+    if genre == "tole":
+        return voile(Image.new("RGB", grand, (132, 138, 144)),
+                     bruite((max(2, l // 300), h), 26, 106).resize(grand, Image.BILINEAR))
+    return voile(Image.new("RGB", grand, (48, 52, 60)), bruite(grand, 20, 90))
+
+
+def plier(page, genre, k, alea):
+    """Les plis : l'un des côtés prend un peu d'ombre, l'arête marque le papier."""
     l, h = page.size
-    grain = Image.effect_noise((l, h), 14).point(lambda v: min(255, v + 118))
-    page = ImageChops.multiply(page, Image.merge("RGB", (grain,) * 3))
-    ombre = Image.new("L", (1, h), 255)
-    for pli in (h / 3, 2 * h / 3):
-        pli += alea.uniform(-8, 8) * k
-        for y in range(h):
-            e = (y - pli) / k
-            if -1.2 <= e < 1.2:
-                v = 205
-            elif 0 <= e < 46:
-                v = 255 - int(16 * (1 - e / 46))
-            elif -60 < e < 0:
-                v = 255 - int(7 * (1 + e / 60))
-            else:
-                continue
-            ombre.putpixel((0, y), min(ombre.getpixel((0, y)), v))
-    ombre = ombre.resize((l, h))
-    page = ImageChops.multiply(page, Image.merge("RGB", (ombre,) * 3))
+    dx, dy = {"trois": ((), (1 / 3, 2 / 3)), "deux": ((), (.5,)), "croix": ((.5,), (.5,)),
+              "lettre": ((1 / 3, 2 / 3), ())}.get(genre, ((), ()))
 
-    bord, angle = round(58 * k), alea.choice((-1, 1)) * alea.uniform(.5, 1.0)
+    def profil(longueur, plis):
+        ombre = Image.new("L", (longueur, 1), 255)
+        for pli in plis:
+            pli = pli * longueur + alea.uniform(-14, 14) * k
+            for p in range(max(0, int(pli - 62 * k)), min(longueur, int(pli + 48 * k) + 1)):
+                e = (p - pli) / k
+                v = (205 if -1.2 <= e < 1.2 else 255 - int(16 * (1 - e / 46)) if 0 <= e < 46
+                     else 255 - int(7 * (1 + e / 60)) if -60 < e < 0 else 255)
+                ombre.putpixel((p, 0), min(ombre.getpixel((p, 0)), v))
+        return ombre
+    if dx:
+        page = voile(page, profil(l, dx).resize((l, h)))
+    if dy:
+        page = voile(page, profil(h, dy).transpose(Image.ROTATE_270).resize((l, h)))
+    if genre == "froisse":
+        bosses = bruite((9, 12), 60, 96).resize((l, h), Image.BICUBIC).point(lambda v: 232 + v * 23 // 255)
+        page = voile(page, bosses)
+        aretes = Image.new("L", (l, h), 128)
+        d = ImageDraw.Draw(aretes)
+        for _ in range(11):  # lignes brisées qui traversent la page
+            x, y = alea.uniform(0, l), alea.uniform(0, h)
+            cap = alea.uniform(0, 2 * math.pi)
+            pts = [(x, y)]
+            for _ in range(alea.randint(3, 6)):
+                cap += alea.uniform(-.5, .5)
+                x, y = x + math.cos(cap) * 190 * k, y + math.sin(cap) * 190 * k
+                pts.append((x, y))
+            d.line(pts, fill=78, width=max(1, round(3 * k)))
+            d.line([(a + 3 * k, b + 3 * k) for a, b in pts], fill=164, width=max(1, round(3 * k)))
+        aretes = aretes.filter(ImageFilter.GaussianBlur(1.3 * k))
+        page = voile(page, aretes.point(lambda v: min(255, v + 127)))
+        clair = aretes.point(lambda v: max(0, v - 128) * 2)
+        page = ImageChops.screen(page, Image.merge("RGB", (clair,) * 3))
+    return page
+
+
+def salir(page, genre, k, alea):
+    """La vie du papier : café, gouttes, traces de doigt ou bords jaunis. Le texte reste lisible."""
+    l, h = page.size
+    if genre == "rien":
+        return page
+    m = Image.new("L", (l, h), 0)
+    d = ImageDraw.Draw(m)
+    if genre == "cafe":
+        r, x, y = alea.uniform(105, 150) * k, alea.choice((.12, .88, .6)) * l, alea.uniform(.3, .97) * h
+        debut = alea.uniform(0, 360)
+        d.ellipse((x - r, y - r, x + r, y + r), fill=16)
+        for ep, force, tour in ((9, 62, 360), (5, 110, alea.uniform(200, 320)), (12, 88, 70)):
+            d.arc((x - r, y - r, x + r, y + r), debut, debut + tour, fill=force, width=max(1, round(ep * k)))
+        for _ in range(4):
+            a, e = alea.uniform(0, 6.28), alea.uniform(3, 9) * k
+            gx, gy = x + math.cos(a) * r * 1.25, y + math.sin(a) * r * 1.25
+            d.ellipse((gx - e, gy - e, gx + e, gy + e), fill=76)
+        m = m.filter(ImageFilter.GaussianBlur(1.6 * k))
+        teinte = (112, 66, 26)
+    elif genre == "gouttes":
+        for _ in range(alea.randint(5, 9)):
+            x, y, e = alea.uniform(0, l), alea.uniform(0, h), alea.uniform(6, 30) * k
+            d.ellipse((x - e, y - e * .9, x + e, y + e * .9), fill=22, outline=58, width=max(1, round(2 * k)))
+        m = m.filter(ImageFilter.GaussianBlur(1.8 * k))
+        teinte = (120, 104, 78)
+    elif genre == "pouce":
+        for _ in range(2):
+            x, y = alea.choice((.045, .955)) * l, alea.uniform(.2, .9) * h
+            for i in range(7):  # les crêtes du doigt
+                a, b = (6 + i * 6) * k, (9 + i * 8) * k
+                d.ellipse((x - a, y - b, x + a, y + b), outline=72, width=max(1, round(2.6 * k)))
+        m = ImageChops.multiply(m, bruite((l // 4 + 1, h // 4 + 1), 70, 60).resize((l, h))).filter(
+            ImageFilter.GaussianBlur(k))
+        teinte = (60, 54, 50)
+    else:
+        m = Image.new("L", (l, h), 120)
+        b = round(26 * k)
+        m.paste(0, (b, b, l - b, h - b))
+        m = m.filter(ImageFilter.GaussianBlur(44 * k))
+        m = ImageChops.multiply(m, bruite((8, 12), 60, 90).resize((l, h), Image.BICUBIC))
+        teinte = (150, 104, 46)
+    sale = ImageChops.multiply(page, Image.new("RGB", (l, h), teinte))
+    return Image.composite(sale, page, m)
+
+
+def trombone(k):
+    """Un trombone, dessiné en grand puis réduit."""
+    e = 3 * k
+    im = Image.new("RGBA", (round(46 * e), round(128 * e)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for c, ep, dec in (((92, 98, 108, 255), 6, 0), ((206, 211, 218, 255), 2.4, -.8)):
+        w = max(1, round(ep * e))
+        for x0, y0, x1, y1 in ((5, 5, 41, 41), (11, 84, 41, 114), (11, 24, 33, 46)):
+            haut = y0 != 84
+            d.arc([(v + dec) * e for v in (x0, y0, x1, y1)], 180 if haut else 0, 360 if haut else 180, fill=c, width=w)
+        for x, y0, y1 in ((8, 23, 92), (38, 23, 99), (14, 35, 99), (30, 35, 84)):
+            d.line([(x + dec) * e, y0 * e, (x + dec) * e, y1 * e], fill=c, width=w)
+    return im.resize((round(46 * k), round(128 * k)), Image.LANCZOS)
+
+
+def attacher(dessus, genre, k, pap, bord, tirage):
+    """Ce qui tient la feuille, et la photo s'il y en a une. `dessus` : calque posé sur la page."""
+    a, l = pap.alea, dessus.width
+
+    def coller(im, x, y):
+        dessus.alpha_composite(im, (max(0, round(x)), max(0, round(y))))
+    cx, haut = bord + (MARGE + 560) * k, bord  # sans photo : au milieu du bord, loin du texte
+    if tirage:
+        x, y = l - bord - 104 * k - tirage.width, bord + 50 * k
+        coller(tirage, x, y)
+        cx, haut = x + tirage.width / 2 + a.uniform(-50, 50) * k, y
+    if genre == "trombone" or (tirage and genre in ("rien", "trous")):
+        im = trombone(k).rotate(a.uniform(-9, 9), Image.BICUBIC, expand=True)
+        coller(im, cx, haut - 34 * k)
+    elif genre == "agrafe":
+        im = Image.new("RGBA", (round(58 * k), round(12 * k)), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.rectangle((0, 2 * k, im.width, 9 * k), fill=(112, 118, 126, 255))
+        d.rectangle((0, 3 * k, im.width, 5 * k), fill=(224, 228, 233, 255))
+        coller(im.rotate(a.uniform(-28, 28), Image.BICUBIC, expand=True), cx, haut + 16 * k)
+    elif genre == "scotch":
+        im = Image.new("RGBA", (round(150 * k), round(46 * k)), (232, 220, 176, 150))
+        d = ImageDraw.Draw(im)
+        for i in range(5):  # bouts déchirés en dents de scie
+            y = i * im.height / 5
+            for x, s in ((0, 1), (im.width, -1)):
+                d.polygon([(x, y), (x + s * 7 * k, y + im.height / 10), (x, y + im.height / 5)], fill=(0, 0, 0, 0))
+        coller(im.rotate(a.uniform(-9, 9), Image.BICUBIC, expand=True), cx - im.width / 2, haut - 22 * k)
+    elif genre == "punaise":
+        e = round(40 * k)
+        im = Image.new("RGBA", (e * 3, e * 3), (0, 0, 0, 0))
+        d, c = ImageDraw.Draw(im), a.choice(((196, 38, 44), (34, 84, 168), (214, 160, 36)))
+        d.ellipse((0, 0, e * 3 - 1, e * 3 - 1), fill=tuple(int(v * .72) for v in c) + (255,))
+        d.ellipse((e * .35, e * .25, e * 2.6, e * 2.5), fill=c + (255,))
+        d.ellipse((e * .8, e * .6, e * 1.4, e * 1.1), fill=(255, 255, 255, 190))
+        coller(im.resize((e, e), Image.LANCZOS), cx - e / 2, haut + 8 * k)
+
+
+def poser(page, k, pap, tirage=None):
+    """La feuille a vécu, puis quelqu'un l'a prise en photo sur un meuble."""
+    alea, (l, h) = pap.alea, page.size
+    page = voile(page, bruite((l, h), 14, 118))
+    page = salir(plier(page, pap.pli, k, alea), pap.trace, k, alea)
+    lumiere = Image.linear_gradient("L").rotate(alea.choice((0, 90, 180, 270))).resize((l, h)).point(
+        lambda v: 236 + v * 19 // 255)
+    page = voile(page, lumiere)
+
+    bord = round(58 * k)
     grand = (l + 2 * bord, h + 2 * bord)
     masque = Image.new("L", grand, 0)
     masque.paste(255, (bord, bord, bord + l, bord + h))
-    fond = Image.new("RGB", grand, PAPIER)
+    fond = Image.new("RGB", grand, pap.teinte)
     fond.paste(page, (bord, bord))
-    masque, fond = masque.rotate(angle, Image.BICUBIC), fond.rotate(angle, Image.BICUBIC, fillcolor=PAPIER)
-    bureau = Image.new("RGB", grand, (40, 43, 50))
-    bureau = ImageChops.multiply(bureau, Image.merge("RGB", (Image.effect_noise(grand, 20).point(
-        lambda v: min(255, v + 90)),) * 3))
+    d = ImageDraw.Draw(masque)
+    if pap.attache == "trous":
+        for dy in (-160, 160):
+            x, y, r = bord + 46 * k, bord + h / 2 + dy * k, 15 * k
+            d.ellipse((x - r, y - r, x + r, y + r), fill=0)
+    dessus = Image.new("RGBA", grand, (0, 0, 0, 0))
+    if pap.pli == "coin":  # un coin corné, en bas : il ne cache aucun texte
+        c, x, y = alea.uniform(58, 78) * k, bord + l, bord + h
+        d.polygon([(x - c, y + 1), (x + 1, y - c), (x + 1, y + 1)], fill=0)
+        ImageDraw.Draw(dessus).polygon([(x - c, y), (x, y - c), (x - c * .94, y - c * .94)],
+                                       fill=tuple(int(v * .9) for v in pap.teinte) + (255,))
+    attacher(dessus, pap.attache, k, pap, bord, tirage)
+    masque, dessus = (im.rotate(pap.angle, Image.BICUBIC) for im in (masque, dessus))
+    fond = fond.rotate(pap.angle, Image.BICUBIC, fillcolor=pap.teinte)
+    bureau = table(pap.table, grand, k, alea)
     for decal, flou, force in ((16, 20, .55), (4, 4, .5)):
         o = ImageChops.offset(masque, round(decal * k / 2), round(decal * k)).filter(
             ImageFilter.GaussianBlur(flou * k))
         bureau.paste((8, 9, 12), (0, 0), o.point(lambda v: int(v * force)))
     bureau.paste(fond, (0, 0), masque)
+    a = dessus.getchannel("A")
+    o = ImageChops.offset(a, round(3 * k), round(5 * k)).filter(ImageFilter.GaussianBlur(4 * k))
+    bureau.paste((8, 9, 12), (0, 0), o.point(lambda v: int(v * .42)))
+    bureau.paste(dessus, (0, 0), a)
     sortie = io.BytesIO()
     bureau.save(sortie, "JPEG", quality=90, optimize=True)
     sortie.seek(0)

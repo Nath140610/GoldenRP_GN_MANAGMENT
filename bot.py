@@ -10,6 +10,7 @@ import asyncio
 import io
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -38,6 +39,7 @@ DELAI_ANNONCE = 60  # le temps de corriger une erreur avant l'annonce
 # de salon est unique dans Discord : les autres serveurs ne sont donc pas concernés.
 SALON_MATRICULES = 1588190848540086406
 MUET = discord.AllowedMentions.none()
+PAUSE_RAPPORTS = 2  # secondes entre deux anciens rapports refaits
 DESSIN = 2  # à augmenter pour refaire les messages des formulaires déjà postés
 
 
@@ -183,6 +185,7 @@ class Bot(discord.Client):
         self.annonces = {}
         self.releve = None
         self.verrous = {}
+        self.refonte = None  # passage des anciens rapports sur papier
         self.rapports = {}  # dernier rapport de chaque membre, contre les envois en rafale
         self.brouillons = {}  # rapports refusés ou supprimés, pour les corriger sans tout réécrire
         self.deposes = {}  # message -> contenu des derniers rapports, si leur auteur veut en refaire un
@@ -220,6 +223,8 @@ class Bot(discord.Client):
             self.programmer(g)
             self.surveiller(g)  # une annonce restée en attente avant un redémarrage
         await self.refaire_messages()
+        if not self.refonte:  # à part : le bot répond pendant ce temps
+            self.refonte = asyncio.create_task(self.refaire_rapports())
         if not self.releve:
             self.releve = asyncio.create_task(self.relever())
         if not self.pret and not self.site.en_ligne and self.service is services.GENDARMERIE:  # pas à chaque reconnexion
@@ -309,13 +314,14 @@ class Bot(discord.Client):
 
     async def matricule(self, guild, membre):
         """Le matricule de ce membre, ou None. Ne fait jamais attendre plus d'une seconde et demie."""
+        donne = self.base.conf(guild.id).get("matricules", {}).get(str(membre.id))  # à son dernier rapport
         if not self.salon_matricules(guild):
-            return None
+            return donne
         try:
             await asyncio.wait_for(self.lire_matricules(), 1.5)
         except asyncio.TimeoutError:
             pass  # on garde ce qui est déjà connu : Discord n'attend que trois secondes
-        return self.matricules.get(membre.id)
+        return self.matricules.get(membre.id) or donne
 
     async def image(self, asset):
         """Télécharge un avatar ; l'URL change avec l'image, donc le cache reste juste."""
@@ -570,7 +576,7 @@ class Bot(discord.Client):
         """Dessine et poste un papier. Le numéro n'est pris que si l'envoi réussit."""
         async with self.verrous.setdefault((genre, guild.id), asyncio.Lock()):
             image = await asyncio.to_thread(dessin, self.numero(guild, genre))
-            octets, nom = image.getvalue(), f"{genre}.{'jpg' if genre == 'mandat' else 'png'}"
+            octets, nom = image.getvalue(), f"{genre}.jpg"
             message = await salon.send(file=discord.File(image, nom), view=page(
                 ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}", description=titre[:256])),
                 *suite))
@@ -604,6 +610,8 @@ class Bot(discord.Client):
             raise ValueError("Attends trente secondes entre deux rapports")
         self.rapports = {k: t for k, t in self.rapports.items() if avant - t < 30}
         self.rapports[qui] = avant
+        if r.get("matricule"):  # plus besoin de le redemander ; enregistré avec le numéro du rapport
+            self.base.conf(guild.id).setdefault("matricules", {})[str(membre.id)] = r["matricule"]
         try:
             async with self.site.dessins:
                 octets, message = await self.envoyer_rapport(guild, salon, membre, r)
@@ -615,7 +623,7 @@ class Bot(discord.Client):
         adresse = f"{guild.id}:{salon.id}:{message}"
         garder(self.deposes, message, papiers.vers_discord(r))
         try:
-            await membre.send(file=discord.File(io.BytesIO(octets), "rapport.png"),
+            await membre.send(file=discord.File(io.BytesIO(octets), "rapport.jpg"),
                               view=vue_rapport(adresse, f"## Rapport envoyé\nSur {guild.name}"))
         except Exception as e:  # messages privés fermés : le rapport, lui, est bien parti
             if not isinstance(e, discord.Forbidden):
@@ -626,10 +634,11 @@ class Bot(discord.Client):
     async def supprimer_rapport(self, inter, suite, adresse):
         """Les boutons du message privé. Seul l'auteur le reçoit, et Discord garantit l'identifiant du bouton."""
         serveur, salon, message = (int(x) for x in adresse.split(":"))
+        nom = nom_image(image_de(inter.message)) or "rapport.jpg"  # « .png » avant les rapports sur papier
         if suite != "oui":
             await inter.response.edit_message(view=vue_rapport(adresse, *(
                 ("## Supprimer ce rapport ?\nIl disparaîtra du Discord pour tout le monde.", True)
-                if suite == "demande" else ("## Rapport envoyé",))))
+                if suite == "demande" else ("## Rapport envoyé",)), nom=nom))
             return
         await inter.response.defer()
         guild, texte = self.get_guild(serveur), None
@@ -646,7 +655,7 @@ class Bot(discord.Client):
         else:
             texte = "## Le rapport n'a pas pu être supprimé\nLe bot n'est plus sur ce serveur."
         if texte:
-            await inter.edit_original_response(view=vue_rapport(adresse, texte, True))
+            await inter.edit_original_response(view=vue_rapport(adresse, texte, True, nom))
             return
         qui = (serveur, inter.user.id)
         self.rapports.pop(qui, None)  # il peut en refaire un tout de suite
@@ -660,14 +669,57 @@ class Bot(discord.Client):
     async def envoyer_rapport(self, guild, salon, membre, r):
         siennes = [e for e in equipes_de(self, guild) if membre in e.membres]
         avatar, icone = await asyncio.gather(self.image(membre.display_avatar), self.image(guild.icon))
-        pret = {**r, "date": papiers.en_lettres(r["date"]), "heure": r["heure"].replace(":", " h ")}
         return await self.envoyer_papier(
             guild, salon, "rapport",
-            lambda n: rendu.rapport(pret, n, membre.display_name, avatar,
-                                    siennes[0].insigne if siennes else None, icone, guild.name,
-                                    siennes[0].nom if siennes else "", self.service.theme),
+            lambda n: papiers.rapport(r, n, membre.display_name, avatar,
+                                      siennes[0].insigne if siennes else None, icone, guild.name,
+                                      siennes[0].nom if siennes else "", self.service.code),
             f"Rapport de {membre.display_name} : {r.get('contrevenant') or r.get('nature')}",
             ui.TextDisplay(f"Rapport de {membre.mention}"))
+
+    async def refaire_rapports(self):
+        """Passe une fois sur papier les rapports de l'ancien dessin. Chaque message est modifié sur
+        place : rien n'est supprimé, et le bouton de suppression de l'auteur marche toujours."""
+        for g in list(self.guilds):
+            c = self.base.conf(g.id)
+            salon = g.get_channel(c.get("rapport", {}).get("arrivee") or 0)
+            if c.get("papier") or not salon or self.en_pause(g):
+                continue
+            try:
+                anciens = [m async for m in salon.history(limit=2000)
+                           if m.author.id == self.user.id and nom_image(image_de(m)) == "rapport.png"]
+                icone, rates = await self.image(g.icon), 0
+                for n, m in enumerate(reversed(anciens)):
+                    try:
+                        await self.refaire_rapport(g, m, n, icone)
+                    except (discord.NotFound, ValueError):  # supprimé entre-temps, ou autre image
+                        continue
+                    except Exception as e:
+                        rates += 1
+                        print(f"Rapport {m.id} non refait : {type(e).__name__} {e}")
+                    await asyncio.sleep(PAUSE_RAPPORTS)
+                if anciens:
+                    print(f"Rapports refaits sur {g.name} : {len(anciens) - rates} sur {len(anciens)}")
+                if not rates:
+                    c["papier"] = True
+                    await self.base.sauver(g.id)
+            except Exception as e:  # réessayé au prochain démarrage
+                print(f"Rapports non refaits sur {g.name} : {type(e).__name__} {e}")
+
+    async def refaire_rapport(self, guild, message, n, icone):
+        media = image_de(message)
+        texte = next(x.content for x in composants(message) if isinstance(x, discord.TextDisplay))
+        qui = int(re.search(r"<@!?(\d+)>", texte)[1])
+        auteur = guild.get_member(qui) or await self.fetch_user(qui)
+        ancienne, avatar = await asyncio.gather(self.http.get_from_cdn(media.url), self.image(auteur.display_avatar))
+        async with self.site.dessins:
+            image = await asyncio.to_thread(
+                papiers.reimprimer, ancienne, message.id, n, auteur.display_name, avatar, icone, guild.name,
+                self.service.code, message.created_at.date())
+        await message.edit(attachments=[discord.File(image, "rapport.jpg")], allowed_mentions=MUET, view=page(
+            ui.MediaGallery(discord.MediaGalleryItem("attachment://rapport.jpg",
+                                                     description=f"Rapport de {auteur.display_name}"[:256])),
+            ui.TextDisplay(texte)))
 
     async def planches(self, guild):
         liste = equipes_de(self, guild)
@@ -704,7 +756,7 @@ class Bot(discord.Client):
             return
         numero = await self.matricule(guild, membre)
         await inter.response.send_modal(FenetreRapport(
-            self.service.code, guild, membre, {"matricule": numero, **self.brouillons.get((guild.id, membre.id), {})}))
+            self.service.code, guild, membre, numero, self.brouillons.get((guild.id, membre.id), {})))
 
     # Les boutons sont reconnus par leur identifiant : ils survivent aux redémarrages.
 
@@ -740,13 +792,19 @@ class Bot(discord.Client):
 class FenetreRapport(ui.Modal):
     """Le rapport, rempli dans Discord. Une fenêtre y contient cinq champs au maximum."""
 
-    def __init__(self, service, guild, membre, brouillon):
+    def __init__(self, service, guild, membre, numero, brouillon):
         super().__init__(title="Rapport d'intervention", timeout=3600)
         self.guild, self.membre = guild, membre
         self.champs = {}
+        connu = {"quand": papiers.maintenant().strftime("%d/%m/%Y %H:%M"), **brouillon}
+        # Six questions chez les gendarmes, pour cinq places : une seule se remplit sans rien demander.
+        self.cache = {"matricule": connu.get("matricule") or numero} if numero else {"quand": connu["quand"]}
+        if service != "gendarmerie":
+            self.cache = {}
         for cle, nom, aide, requis, maxi, long in papiers.FENETRES[service]:
-            defaut = brouillon.get(cle) or (
-                papiers.maintenant().strftime("%d/%m/%Y %H:%M") if cle == "quand" else None)
+            if cle in self.cache:
+                continue
+            defaut = connu.get(cle) or None
             self.champs[cle] = ui.TextInput(
                 style=discord.TextStyle.paragraph if long else discord.TextStyle.short,
                 required=requis, max_length=maxi, default=defaut)
@@ -755,7 +813,7 @@ class FenetreRapport(ui.Modal):
     async def on_submit(self, inter):
         await inter.response.defer(ephemeral=True, thinking=True)
         bot = inter.client
-        saisie, qui = {k: c.value or "" for k, c in self.champs.items()}, (self.guild.id, self.membre.id)
+        saisie, qui = {**self.cache, **{k: c.value or "" for k, c in self.champs.items()}}, (self.guild.id, self.membre.id)
         try:
             octets, adresse, prive = await bot.deposer_rapport(
                 self.guild, self.membre, papiers.depuis_discord(saisie))
@@ -773,7 +831,7 @@ class FenetreRapport(ui.Modal):
             await inter.followup.send("Rapport envoyé. Si tu t'es trompé, regarde tes messages privés.",
                                       ephemeral=True)
         else:  # messages privés fermés : le même bouton, ici, visible par lui seul
-            await inter.followup.send(ephemeral=True, file=discord.File(io.BytesIO(octets), "rapport.png"),
+            await inter.followup.send(ephemeral=True, file=discord.File(io.BytesIO(octets), "rapport.jpg"),
                                       view=vue_rapport(adresse, "## Rapport envoyé"))
 
 
@@ -793,13 +851,32 @@ def garder(memoire, cle, valeur):
     memoire[cle] = valeur
 
 
-def vue_rapport(adresse, texte, confirmer=False):
-    """Le reçu d'un rapport, avec de quoi le supprimer. `adresse` : serveur:salon:message."""
+def composants(message):
+    """Tous les éléments d'un message, même rangés dans un cadre."""
+    pile = list(getattr(message, "components", None) or ())
+    while pile:
+        x = pile.pop(0)
+        yield x
+        pile[:0] = getattr(x, "children", None) or ()
+
+
+def image_de(message):
+    return next((x.items[0].media for x in composants(message)
+                 if isinstance(x, discord.MediaGalleryComponent) and x.items), None)
+
+
+def nom_image(media):
+    return media.url.split("?")[0].rsplit("/", 1)[-1] if media else ""
+
+
+def vue_rapport(adresse, texte, confirmer=False, nom="rapport.jpg"):
+    """Le reçu d'un rapport, avec de quoi le supprimer. `adresse` : serveur:salon:message.
+    `nom` : l'image déjà dans le message."""
     bouton = lambda nom, suite, style: ui.Button(label=nom, style=style, custom_id=f"gn:retrait:{suite}:{adresse}")
     rouge, gris = discord.ButtonStyle.danger, discord.ButtonStyle.secondary
     return page(
         ui.TextDisplay(texte if confirmer else f"{texte}\nTu t'es trompé ? Tu peux le supprimer."),
-        ui.MediaGallery(discord.MediaGalleryItem("attachment://rapport.png")),
+        ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}")),
         ui.ActionRow(*((bouton("Oui, supprimer", "oui", rouge), bouton("Garder", "garder", gris)) if confirmer
                        else (bouton("Supprimer le rapport", "demande", rouge),))))
 

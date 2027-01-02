@@ -54,6 +54,7 @@ LOGOS = {"gendarmerie": "logo.png", "gign": "logo-gign.png", "police": "logo-pol
 # Le bot visé par la requête en cours : chaque requête a son propre contexte.
 MOTEUR = contextvars.ContextVar("moteur")
 # Ce que seuls les services complets proposent.
+JPEG = b"\xff\xd8"  # premiers octets d'une photo
 PAPIERS = re.compile(r"/mandat(/|$)")
 # Répondre à un formulaire ne demande pas de se connecter : le pseudo Discord suffit.
 PUBLIC = re.compile(r"/api/demande/\d{1,21}/[a-z0-9]{1,32}")
@@ -61,7 +62,7 @@ ESSAIS, FENETRE = 12, 600  # envois sans connexion acceptés par adresse, sur di
 
 
 def en_base64(octets):
-    return "data:image/png;base64," + base64.b64encode(octets).decode()
+    return f"data:image/{'jpeg' if octets[:2] == JPEG else 'png'};base64," + base64.b64encode(octets).decode()
 
 
 class Site:

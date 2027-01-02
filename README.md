@@ -111,10 +111,12 @@ revenir en arrière. Le bouton **Ranger par grade** ouvre la même fenêtre à t
 ## Mandats et rapports
 
 Dans **Formulaires**, l'onglet **Mandats** permet au staff de remplir un mandat (descente, perquisition,
-arrêt, amener, recherche). Le papier se dessine en direct, puis le bot l'envoie dans le salon choisi.
+arrêt, amener, recherche). Chaque mandat et chaque rapport a sa propre feuille : plis, taches, attache, tampon et table changent à chaque fois.
+Le papier se dessine en direct, puis le bot l'envoie dans le salon choisi.
 
 L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir sans quitter
-Discord : date, heure, matricule, personne sanctionnée, amende. Le bouton « Par le site » dépanne quand Render a
+Discord : date, heure, lieu, personne sanctionnée, amende, faits. Le matricule est demandé la première fois puis retenu
+(la date est alors celle du moment) ; pour le changer, passer par le site. Le bouton « Par le site » dépanne quand Render a
 endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en image dans le salon choisi par le staff.
 Chez les pompiers, il demande plutôt le type d'intervention, le lieu, les victimes et ce qu'il s'est passé.
 L'auteur reçoit une copie en message privé, avec un bouton pour supprimer son rapport s'il s'est trompé, puis un autre
