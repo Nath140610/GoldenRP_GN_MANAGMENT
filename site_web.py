@@ -10,6 +10,7 @@ import base64
 import contextvars
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from urllib.parse import urlencode
 import aiohttp
 import discord
 from aiohttp import web
+from PIL import Image
 
 import equipes
 import formulaires
@@ -40,12 +42,13 @@ CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.co
        "style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; "
        "form-action 'self'; frame-ancestors 'none'")
 STATIQUES = {
-    "rapport.js": SITE / "rapport.js", "rapport.css": SITE / "rapport.css", "carte.jpg": papiers.CARTE,
+    "rapport.js": SITE / "rapport.js", "rapport.css": SITE / "rapport.css", "carte.webp": SITE / "carte.webp",
+    "carte.js": SITE / "carte.js", "carte.css": SITE / "carte.css", "suivi.js": SITE / "suivi.js",
     "admin.js": SITE / "admin.js", "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
     "commun.js": SITE / "commun.js", "orbe.js": SITE / "orbe.js", "pages.css": SITE / "pages.css",
-    "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
+    "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.webp": SITE / "exemple.webp",
     "logo.png": rendu.ECUSSON, "logo-pompiers.png": rendu.POMPIERS.ecusson,
-    "logo-gign.png": rendu.GIGN.ecusson, "logo-police.png": rendu.POLICE.ecusson, "exemple-pompiers.png": SITE / "exemple-pompiers.png", "barlow-500.woff2": POLICES / "barlow-500.woff2",
+    "logo-gign.png": rendu.GIGN.ecusson, "logo-police.png": rendu.POLICE.ecusson, "exemple-pompiers.webp": SITE / "exemple-pompiers.webp", "barlow-500.woff2": POLICES / "barlow-500.woff2",
     "barlow-600.woff2": POLICES / "barlow-600.woff2",
 }
 
@@ -59,6 +62,8 @@ JPEG = b"\xff\xd8"  # premiers octets d'une photo
 PAPIERS = re.compile(r"/mandat(/|$)")
 # Répondre à un formulaire ne demande pas de se connecter : le pseudo Discord suffit.
 PUBLIC = re.compile(r"/api/demande/\d{1,21}/[a-z0-9]{1,32}|/api/rapport/\d{1,21}(/(membres|code|verifier|oublier))?")
+LIMITE_TRAFIC = 5 * 10 ** 9  # envois compris chaque mois dans l'offre gratuite de Render
+MAX_RAPPORTS = 3000  # les plus récents, pour la carte et le casier
 ESSAIS, FENETRE = 12, 600  # envois sans connexion acceptés par adresse, sur dix minutes
 # Le code reçu en message privé : sa durée, les essais permis, et combien un membre peut en recevoir par heure.
 VIE_CODE, ESSAIS_CODE, CODES_HEURE = 600, 5, 5
@@ -66,7 +71,28 @@ DUREE_AGENT = 180 * 24 * 3600  # ensuite, le site reconnaît la personne sans ri
 
 
 def en_base64(octets):
-    return f"data:image/{'jpeg' if octets[:2] == JPEG else 'png'};base64," + base64.b64encode(octets).decode()
+    genre = "jpeg" if octets[:2] == JPEG else "webp" if octets[8:12] == b"WEBP" else "png"
+    return f"data:image/{genre};base64," + base64.b64encode(octets).decode()
+
+
+def alleger(octets, large=960):
+    """La même image pour une page web : cinq à dix fois moins lourde que celle envoyée dans Discord."""
+    with Image.open(io.BytesIO(octets)) as im:
+        im = im.convert("RGB")
+        if im.width > large:
+            im = im.resize((large, round(im.height * large / im.width)), Image.LANCZOS)
+        sortie = io.BytesIO()
+        im.save(sortie, "WEBP", quality=78, method=2)
+        return sortie.getvalue()
+
+
+def envoye():
+    """Octets envoyés sur Internet depuis le démarrage de la machine. None hors de Linux."""
+    try:
+        lignes = Path("/proc/net/dev").read_text().splitlines()[2:]
+        return sum(int(l.split(":")[1].split()[8]) for l in lignes if l.split(":")[0].strip() != "lo")
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 class Site:
@@ -88,6 +114,8 @@ class Site:
         self.signature = hashlib.sha256(b"session:" + self.secret.encode()).digest()
         self.dessins = asyncio.Semaphore(2)
         self.fixe = {}
+        self.octets = envoye()  # déjà comptés
+        self.compteur = None
         self.envois = {}  # envois récents sans connexion, par adresse
         self.codes_mp = {}  # ticket du navigateur -> code envoyé en message privé
         self.demandes_code = {}  # membre -> heures des codes reçus
@@ -142,6 +170,8 @@ class Site:
             web.post("/api/rapport/{id}/verifier", self.verifier_code),
             web.post("/api/rapport/{id}/oublier", self.oublier_agent),
             web.put("/api/serveurs/{id}/rapport", self.regler_rapport),
+            web.get("/api/serveurs/{id}/rapports", self.lister_rapports),
+            web.get("/api/serveurs/{id}/rapports/{m}", self.ouvrir_rapport),
             web.delete("/api/serveurs/{id}/rapport", self.retirer_rapport),
             web.put("/api/serveurs/{id}/groupe", self.regler_groupe),
             web.delete("/api/serveurs/{id}/groupe", self.retirer_groupe),
@@ -170,6 +200,7 @@ class Site:
             web.post("/api/serveurs/{id}/publier", self.publier),
             web.get("/api/serveurs/{id}/apercu", self.apercu),
         ])
+        self.compteur = asyncio.create_task(self.suivre_trafic())
         self.lanceur = web.AppRunner(app, access_log=None)
         await self.lanceur.setup()
         hote = "0.0.0.0" if self.en_ligne else "127.0.0.1"
@@ -182,7 +213,27 @@ class Site:
             await site.start()
             self.port = site._server.sockets[0].getsockname()[1]
 
+    async def compter(self):
+        """Ajoute au total du mois ce qui est parti depuis le dernier passage."""
+        n = envoye()
+        if n is None or self.octets is None or n <= self.octets:
+            return
+        avant, self.octets = self.octets, n
+        try:
+            await self.principal.base.ajouter_trafic(n - avant)
+        except Exception as e:
+            self.octets = avant  # repris au prochain passage
+            print(f"Consommation non enregistrée : {type(e).__name__} {e}")
+
+    async def suivre_trafic(self):
+        while True:
+            await asyncio.sleep(300)
+            await self.compter()
+
     async def arreter(self):
+        if self.compteur:
+            self.compteur.cancel()
+            await self.compter()
         await self.lanceur.cleanup()
         if self.visites:
             await asyncio.wait(self.visites, timeout=5)
@@ -332,7 +383,7 @@ class Site:
             page = (SITE / "connexion.html").read_text(encoding="utf-8")
             for avant, apres in (('href="/connexion"', 'href="/connexion?vers=/%3Fbot%3Dpompiers"'),
                                  ('class="connexion"', 'class="connexion pompiers"'), ('alt="GN"', 'alt="SP"'),
-                                 ("/s/logo.png", "/s/logo-pompiers.png"), ("/s/exemple.png", "/s/exemple-pompiers.png"),
+                                 ("/s/logo.png", "/s/logo-pompiers.png"), ("/s/exemple.webp", "/s/exemple-pompiers.webp"),
                                  ("Effectifs de gendarmerie", "Effectifs de pompiers"),
                                  ("de ta gendarmerie", "de ta caserne")):
                 page = page.replace(avant, apres)
@@ -361,7 +412,7 @@ class Site:
         fichier = STATIQUES.get(requete.match_info["fichier"])
         if not fichier:
             raise web.HTTPNotFound()
-        duree = "public, max-age=604800" if fichier.suffix in (".woff2", ".jpg") else "no-cache"
+        duree = "public, max-age=604800" if fichier.suffix in (".woff2", ".webp", ".png") else "no-cache"
         return web.FileResponse(fichier, headers={"Cache-Control": duree})
 
     # ------------------------------------------------------------ API
@@ -756,7 +807,7 @@ class Site:
             return web.json_response({"erreur": "Dis d'abord qui tu es"}, status=401)
         image, _, prive = await self.moteur.deposer_rapport(
             guild, membre, (await self.corps(requete)).get("reponses"))
-        return web.json_response({"image": en_base64(image), "prive": prive})
+        return web.json_response({"image": en_base64(await asyncio.to_thread(alleger, image)), "prive": prive})
 
     def salon_ouvert(self, guild, ident):
         salon = self.salon(guild, str(ident or ""))
@@ -801,7 +852,7 @@ class Site:
         async with self.dessins:
             image = await asyncio.to_thread(papiers.mandat, m, self.moteur.numero(guild, "mandat"),
                                             guild.name, icone, .5)
-        return web.Response(body=image.getvalue(), content_type="image/jpeg")
+        return web.Response(body=await asyncio.to_thread(alleger, image.getvalue()), content_type="image/webp")
 
     async def envoyer_mandat(self, requete):
         guild, corps = self.serveur(requete), await self.corps(requete)
@@ -942,6 +993,35 @@ class Site:
         await self.suivre_groupe(guild, f["id"])
         return web.json_response({})
 
+    # Carte des interventions et casier judiciaire : pour le staff seulement
+
+    async def lister_rapports(self, requete):
+        guild = self.serveur(requete)
+        rapports = await self.moteur.base.rapports(guild.id, MAX_RAPPORTS + 1)
+        for r in rapports:
+            m = guild.get_member(r["auteur"])
+            r["nom"] = m.display_name if m else r.get("nom") or "Inconnu"
+            for k in ("message", "salon", "auteur"):  # trop grands pour les nombres du navigateur
+                r[k] = str(r[k])
+        return web.json_response({
+            "rapports": rapports[:MAX_RAPPORTS], "coupe": len(rapports) > MAX_RAPPORTS,
+            "ouvert": bool(self.moteur.base.conf(guild.id).get("rapport")),
+            "carte": {"colonnes": papiers.COLONNES, "rangees": papiers.RANGEES}})
+
+    async def ouvrir_rapport(self, requete):
+        guild, m = self.serveur(requete), requete.match_info["m"]
+        r = await self.moteur.base.rapports(guild.id, 1, int(m)) if re.fullmatch(r"[0-9]{1,19}", m) and int(m) < 2 ** 63 else []
+        if not r:
+            raise ValueError("Ce rapport n'existe plus")
+        r = r[0]
+        try:
+            image = await self.moteur.image_rapport(guild, r["salon"], r["message"])
+        except LookupError:
+            await self.moteur.oublier_rapports(guild.id, {r["message"]})
+            return web.json_response({"erreur": "Ce rapport a été supprimé dans Discord"}, status=404)
+        return web.json_response({"faits": r.get("faits", ""), "image": image,
+                                  "lien": f"https://discord.com/channels/{guild.id}/{r['salon']}/{r['message']}"})
+
     async def lister_demandes(self, requete):
         guild, statut = self.serveur(requete), requete.query.get("statut", "attente")
         if statut not in formulaires.STATUTS:
@@ -980,8 +1060,9 @@ class Site:
         base, debut = self.moteur.base, datetime.now(timezone.utc) - timedelta(days=JOURS)
         gerants = {g.id: [m for m in g.members if not m.bot and self.autorise(g, m.id)]
                    for g in self.moteur.guilds}
-        mesures, (statuts, recues), visites = await asyncio.gather(
-            base.mesures(JOURS), base.bilan_demandes(JOURS),
+        await self.compter()
+        mesures, (statuts, recues), trafic, visites = await asyncio.gather(
+            base.mesures(JOURS), base.bilan_demandes(JOURS), self.principal.base.trafic_du_mois(),
             base.visites({m.id for l in gerants.values() for m in l}, JOURS))
         serveurs = []
         for g in self.moteur.guilds:
@@ -1015,7 +1096,8 @@ class Site:
         serveurs.sort(key=lambda s: -s["membres"])
         bannis = [{"id": i, **{k: c["ban"][k] for k in ("nom", "raison", "le")}}
                   for i, c in base.donnees.items() if c.get("ban")]
-        return web.json_response({"serveurs": serveurs, "bannis": sorted(bannis, key=lambda b: -b["le"]),
+        return web.json_response({"trafic": {"octets": trafic, "limite": LIMITE_TRAFIC, "mesure": self.octets is not None},
+                                  "serveurs": serveurs, "bannis": sorted(bannis, key=lambda b: -b["le"]),
                                   "jour": datetime.now(timezone.utc).date().isoformat(),
                                   "bot": self.moteur.service.code, "bots": self.bots(requete["uid"])})
 
@@ -1125,4 +1207,4 @@ class Site:
             return web.json_response({"planches": []})
         async with self.dessins:
             planches = await self.moteur.planches(guild)
-        return web.json_response({"planches": [en_base64(p.read()) for p in planches]})
+        return web.json_response({"planches": [en_base64(await asyncio.to_thread(alleger, p.read(), 1160)) for p in planches]})

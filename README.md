@@ -4,7 +4,7 @@ Bot Discord pour un serveur de jeu de rôle gendarmerie. Tu organises les équip
 glisser-déposer, et le bot publie l'organigramme en grand dans un salon. L'image se met à jour
 toute seule quand une équipe, un pseudo ou un avatar change.
 
-![Exemple d'organigramme](site/exemple.png)
+![Exemple d'organigramme](site/exemple.webp)
 
 - Équipes placées les unes sous les autres, 25 au maximum
 - 40 insignes fournis, choisis automatiquement d'après le nom de l'équipe
@@ -126,11 +126,17 @@ Chez les pompiers, il demande plutôt le type d'intervention, le lieu, les victi
 L'auteur reçoit une copie en message privé, avec un bouton pour supprimer son rapport s'il s'est trompé, puis un autre
 pour le refaire.
 
+L'onglet **Carte** montre au staff chaque rapport sur la carte du jeu : plus un secteur a de rapports, plus il est
+orange, et un point ouvre le rapport. L'onglet **Casier judiciaire** (gendarmerie) cherche une personne et donne ses
+rapports et le total de ses amendes. Un rapport supprimé dans Discord en disparaît aussi. Les rapports envoyés avant
+cette page n'y sont pas. La carte du site est `site/carte.webp`, celle des images `site/carte.jpg`.
+
 ## Administration
 
 Le propriétaire du bot, tel que Discord le connaît, a un bouton **Admin** sur le site. Il y voit les
 membres, les gains, les arrivées et les demandes de chaque serveur, et peut mettre le bot en pause ou le
-retirer d'un serveur. Il voit aussi quand les gérants de chaque serveur sont
+retirer d'un serveur. Il y voit les données envoyées ce mois-ci par l'hébergement, face aux 5 Go compris dans
+l'offre gratuite de Render (estimation mesurée par le serveur ; le chiffre exact est sur Render). Il voit aussi quand les gérants de chaque serveur sont
 venus sur le site (90 jours gardés). Personne d'autre ne peut ouvrir cette page. Le nombre de membres est noté chaque
 jour à partir de l'installation de cette version : Discord ne donne pas l'historique d'avant.
 

@@ -11,6 +11,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 FICHIER = Path(__file__).parent / "donnees.json"
 FICHIER_DEMANDES = FICHIER.with_name("demandes.json")
+FICHIER_RAPPORTS = FICHIER.with_name("rapports.json")
 FICHIER_MESURES = FICHIER.with_name("mesures.json")
 FICHIER_VISITES = FICHIER.with_name("visites.json")
 PAUSE_VISITE = 30 * 60  # au-delà, revenir sur le site compte comme une nouvelle visite
@@ -52,12 +53,38 @@ create table if not exists hierarchie_gn.mesures (
     membres integer not null,
     primary key (serveur, jour)
 );
+create table if not exists hierarchie_gn.trafic (
+    jour date primary key,
+    octets bigint not null
+);
+-- Avant ce compteur : le chiffre lu chez Render le 2 janvier 2027.
+insert into hierarchie_gn.trafic values ('2027-01-02', 226000000) on conflict do nothing;
 create table if not exists hierarchie_gn.visites (
     membre bigint not null,
     debut bigint not null,
     fin bigint not null,
     primary key (membre, debut)
 );
+create table if not exists hierarchie_gn.rapports (
+    message bigint primary key,
+    serveur bigint not null,
+    salon bigint not null,
+    auteur bigint not null,
+    numero text not null,
+    donnees jsonb not null,
+    cree timestamptz not null default now()
+);
+create index if not exists rapports_liste on hierarchie_gn.rapports (serveur, cree desc);
+create table if not exists hierarchie_gn.rapports_pompiers (
+    message bigint primary key,
+    serveur bigint not null,
+    salon bigint not null,
+    auteur bigint not null,
+    numero text not null,
+    donnees jsonb not null,
+    cree timestamptz not null default now()
+);
+create index if not exists rapports_pompiers_liste on hierarchie_gn.rapports_pompiers (serveur, cree desc);
 create index if not exists demandes_liste on hierarchie_gn.demandes (serveur, statut, id desc);
 create unique index if not exists demandes_une_en_attente
     on hierarchie_gn.demandes (serveur, formulaire, auteur) where statut = 'attente';
@@ -87,6 +114,7 @@ class Base:
         self.donnees = {}
         self.demandes_locales = []  # sans base de données seulement
         self.mesures_locales = {}
+        self.trafic_local = {}
         self.visites_locales = []  # [membre, début, fin], en secondes
         self.vues = {}  # dernière visite de chacun, pour ne pas écrire à chaque clic
         self.verrou_visites = asyncio.Lock()
@@ -94,6 +122,8 @@ class Base:
         self.verrou = asyncio.Lock()
         self.table, self.fichier = "serveurs", None
         self.demandes, self.fichier_demandes = "demandes", FICHIER_DEMANDES
+        self.table_rapports, self.fichier_rapports = "rapports", FICHIER_RAPPORTS
+        self.rapports_locaux = []
 
     async def ouvrir(self):
         if not self.url:
@@ -101,6 +131,7 @@ class Base:
                 self.donnees = json.loads(FICHIER.read_text(encoding="utf-8"))
             if self.fichier_demandes.exists():
                 self.demandes_locales = json.loads(self.fichier_demandes.read_text(encoding="utf-8"))
+            self.lire_rapports()
             if FICHIER_MESURES.exists():
                 self.mesures_locales = json.loads(FICHIER_MESURES.read_text(encoding="utf-8"))
             if FICHIER_VISITES.exists():
@@ -129,6 +160,10 @@ class Base:
         autre.demandes = table.replace("serveurs", "demandes")
         autre.fichier_demandes = FICHIER_DEMANDES.with_name(f"{FICHIER_DEMANDES.stem}-{table}.json")
         autre.demandes_locales = []
+        autre.table_rapports, autre.rapports_locaux = table.replace("serveurs", "rapports"), []
+        autre.fichier_rapports = FICHIER_RAPPORTS.with_name(f"{FICHIER_RAPPORTS.stem}-{table}.json")
+        if not self.pool:
+            autre.lire_rapports()
         if self.pool:
             await autre.charger()
         elif autre.fichier.exists():
@@ -202,6 +237,23 @@ class Base:
         return {int(s): {j: n for j, n in sorted(v.items()) if j >= debut.isoformat()}
                 for s, v in self.mesures_locales.items()}
 
+    # Ce que le serveur a envoyé sur Internet : l'hébergeur gratuit en limite la quantité par mois.
+
+    async def ajouter_trafic(self, octets):
+        jour = datetime.now(timezone.utc).date()
+        if self.pool:
+            await self.sql("insert into hierarchie_gn.trafic as t values ($1, $2) "
+                           "on conflict (jour) do update set octets = t.octets + excluded.octets", jour, octets)
+        else:
+            self.trafic_local[jour] = self.trafic_local.get(jour, 0) + octets
+
+    async def trafic_du_mois(self):
+        debut = datetime.now(timezone.utc).date().replace(day=1)
+        if self.pool:
+            l = await self.sql("select coalesce(sum(octets), 0)::bigint n from hierarchie_gn.trafic where jour >= $1", debut)
+            return l[0]["n"]
+        return sum(n for j, n in self.trafic_local.items() if j >= debut)
+
     async def bilan_demandes(self, jours):
         """Des nombres seulement, jamais les réponses : ({serveur: {statut: n}}, {serveur: {jour: n}})."""
         debut, statuts, recues = datetime.now(timezone.utc).date() - timedelta(days=jours), {}, {}
@@ -263,6 +315,52 @@ class Base:
             await self.sql("delete from hierarchie_gn.visites where fin < $1", depuis)
         else:
             self.visites_locales = [v for v in self.visites_locales if v[2] >= depuis]
+
+    # ------------------------------------------------------------ rapports d'intervention
+
+    def lire_rapports(self):
+        if self.fichier_rapports.exists():
+            self.rapports_locaux = json.loads(self.fichier_rapports.read_text(encoding="utf-8"))
+
+    async def garder_rapport(self, serveur, salon, message, auteur, numero, donnees):
+        if self.pool:
+            await self.sql(
+                f"insert into hierarchie_gn.{self.table_rapports} (message, serveur, salon, auteur, numero, donnees) "
+                "values ($1, $2, $3, $4, $5, $6::jsonb) on conflict (message) do nothing",
+                message, serveur, salon, auteur, numero, json.dumps(donnees, ensure_ascii=False))
+            return
+        self.rapports_locaux.append({"message": message, "serveur": serveur, "salon": salon, "auteur": auteur,
+                                     "numero": numero, "donnees": donnees, "cree": int(time.time())})
+        self.ecrire(self.fichier_rapports, self.rapports_locaux)
+
+    async def oublier_rapports(self, serveur, messages):
+        """Un rapport supprimé dans Discord disparaît aussi de la carte et du casier."""
+        if self.pool:
+            await self.sql(f"delete from hierarchie_gn.{self.table_rapports} "
+                           "where serveur = $1 and message = any($2::bigint[])", serveur, list(messages))
+            return
+        reste = [x for x in self.rapports_locaux if x["serveur"] != serveur or x["message"] not in messages]
+        if len(reste) != len(self.rapports_locaux):
+            self.rapports_locaux = reste
+            self.ecrire(self.fichier_rapports, reste)
+
+    async def rapports(self, serveur, limite, message=None):
+        """Les plus récents d'abord, sans le récit, ou un seul rapport en entier."""
+        if self.pool:
+            quoi, filtre = ("donnees", "message = $2 and $3 > 0") if message else ("donnees - 'faits' donnees", "$2::bigint is null")
+            l = await self.sql(
+                f"select message, salon, auteur, numero, {quoi}, extract(epoch from cree)::bigint cree "
+                f"from hierarchie_gn.{self.table_rapports} where serveur = $1 and {filtre} "
+                "order by cree desc, message desc limit $3", serveur, message, limite)
+        else:
+            l = [x for x in reversed(self.rapports_locaux)
+                 if x["serveur"] == serveur and message in (None, x["message"])][:limite]
+        res = []
+        for x in l:
+            d = x["donnees"] if isinstance(x["donnees"], dict) else json.loads(x["donnees"])
+            res.append({**{k: v for k, v in d.items() if message or k != "faits"},
+                        **{k: x[k] for k in ("message", "salon", "auteur", "numero", "cree")}})
+        return res
 
     # ------------------------------------------------------------ demandes
 

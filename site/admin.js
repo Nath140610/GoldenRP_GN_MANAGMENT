@@ -92,8 +92,21 @@ function graphe(cible, js, points, { type, unite, hauteur }) {
 }
 const vide = (cible, texte) => cible.replaceChildren(el('p', { className: 'vide', textContent: texte }));
 
+// ---- ce que le site et les bots ont envoyé ce mois-ci, face à la limite gratuite de Render
+function trafic() {
+  const { octets, limite, mesure } = donnees.trafic, part = octets / limite, [an, mois, jour] = donnees.jour.split('-').map(Number);
+  const taille = o => o >= 1e9 ? `${nombre(Math.round(o / 1e8) / 10)} Go` : `${nombre(Math.round(o / 1e6))} Mo`;
+  const jours = new Date(Date.UTC(an, mois, 0)).getUTCDate(), fin = octets / jour * jours;
+  const barre = el('div', { className: 'jauge' + (part >= .8 ? ' haute' : ''), role: 'img', 'aria-label': `${Math.round(part * 100)} % utilisés` });
+  barre.style.setProperty('--part', Math.min(part, 1));
+  $('trafic').replaceChildren(el('div', { className: 'barre' }, el('h2', { textContent: 'Consommation Render' }),
+    el('a', { className: 'btn', href: 'https://dashboard.render.com/billing#included-usage', target: '_blank', rel: 'noopener', textContent: 'Chiffre exact sur Render' })),
+    el('p', { className: 'taille' }, el('strong', { textContent: taille(octets) }), ` sur ${taille(limite)} ce mois-ci`), barre,
+    el('p', { className: 'sous', textContent: (!mesure ? 'La mesure ne marche que sur Render. ' : jour < 4 ? 'La prévision de fin de mois arrive le 4. ' : `À ce rythme, environ ${taille(fin)} à la fin du mois${fin > limite ? ', donc trop' : ''}. `) + 'Si la limite est dépassée, Render éteint le site et les bots jusqu\'au mois suivant.' }));
+}
 // ---- page
 function dessiner() {
+  trafic();
   $('bulle').hidden = true;
   const js = jours(), liste = visibles(), seul = choisi && liste[0];
   for (const b of $('periodes').children) b.setAttribute('aria-pressed', b.value === periode);

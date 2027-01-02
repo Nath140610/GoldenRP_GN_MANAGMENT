@@ -13,3 +13,6 @@ visites.json
 visites.tmp
 mesures.tmp
 demandes.tmp
+rapports.json
+rapports-*.json
+rapports.tmp

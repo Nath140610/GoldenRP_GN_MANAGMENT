@@ -1,6 +1,6 @@
 const TYPES = { court: 'Texte court', long: 'Texte long', choix: 'QCM, une seule réponse', cases: 'QCM, plusieurs réponses' };
 const STATUTS = { attente: 'En attente', acceptee: 'Acceptées', refusee: 'Refusées' };
-const VUES = ['demandes', 'formulaires', 'groupe', 'mandats', 'rapports'];
+const VUES = ['demandes', 'formulaires', 'groupe', 'mandats', 'rapports', 'carte', 'casier'];
 let styles = {}, serveur, formulaires = [], salons = [], demandes = [], nombres = {}, statut = 'attente', vue = 'demandes';
 let f = null, modifie = false, tour = 0;
 const neuf = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), o => o.toString(16).padStart(2, '0')).join('');
@@ -287,14 +287,22 @@ function groupe(reglage) {
 }
 
 // ---- navigation
-async function montrer(v) {
+async function montrer(v, rapport) {
   vue = v; modifie = false; f = null; tour++; dire('');
-  document.body.classList.toggle('seul', v !== 'demandes' && v !== 'formulaires');
+  document.body.classList.toggle('seul', !['demandes', 'formulaires', 'carte', 'casier'].includes(v)); document.body.classList.toggle('sur-carte', v === 'carte');
   for (const x of VUES) $('v-' + x).setAttribute('aria-pressed', x === v);
   $('volet').replaceChildren(); $('detail').replaceChildren();
   try {
     if (v === 'demandes') return await chargerDemandes();
-    const n = tour, r = await api(base() + 'formulaires');
+    const n = tour;
+    if (v === 'carte' || v === 'casier') {
+      $('detail').replaceChildren(el('p', { className: 'vide', textContent: 'Chargement…' }));
+      const s = await api(base() + 'rapports');
+      if (n !== tour) return;
+      s.rapports.sort((a, b) => (b.date + b.heure).localeCompare(a.date + a.heure));
+      return v === 'carte' ? voirCarte(s, rapport && s.rapports.find(x => x.message === rapport)) : voirCasier(s);
+    }
+    const r = await api(base() + 'formulaires');
     if (n !== tour) return;
     formulaires = r.formulaires; salons = r.salons; styles = r.styles;
     if (v === 'groupe') return groupe(r.groupe);
@@ -305,7 +313,7 @@ async function montrer(v) {
 }
 $('v-demandes').onclick = () => quitter() && montrer('demandes');
 $('v-formulaires').onclick = () => vue !== 'formulaires' && montrer('formulaires');
-for (const v of ['groupe', 'mandats', 'rapports']) $('v-' + v).onclick = () => vue !== v && quitter() && montrer(v);
+for (const v of ['groupe', 'mandats', 'rapports', 'carte', 'casier']) $('v-' + v).onclick = () => vue !== v && quitter() && montrer(v);
 async function lancer() {
   let r;
   try { r = await api('serveurs'); }
@@ -317,7 +325,7 @@ async function lancer() {
     return;
   }
   $('equipes').href = '/' + (quelBot && `?bot=${quelBot}`) + location.hash;
-  $('v-mandats').hidden = !r.complet;
+  $('v-mandats').hidden = $('v-casier').hidden = !r.complet;
   if (!r.serveurs.length) {
     charge();
     document.body.classList.add('sans-serveur');

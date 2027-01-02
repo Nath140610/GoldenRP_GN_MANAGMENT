@@ -1,17 +1,7 @@
 // Une étape à la fois : qui tu es, où c'était, ce qu'il s'est passé.
 const ident = location.pathname.split('/').filter(Boolean)[1], chemin = 'rapport/' + ident, place = 'rapport:' + ident + quelBot;
-const sobre = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const COURBE = 'cubic-bezier(.22, 1, .36, 1)', RAPPORT_CARTE = 1536 / 874;
 let f, point = null, saisie = {}, compte;
 
-const ICONES = { loupe: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3', plus: 'M5 12h14M12 5v14', moins: 'M5 12h14', retour: 'm15 18-6-6 6-6' };
-function dessin(d, taille = 18, boite = 24) {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path');
-  for (const [k, v] of [['viewBox', `0 0 ${boite} ${boite}`], ['width', taille], ['height', taille], ['aria-hidden', 'true']]) s.setAttribute(k, v);
-  p.setAttribute('d', d); s.append(p);
-  return s;
-}
-const animer = (n, images, options) => !sobre && n.animate ? n.animate(images, { easing: COURBE, fill: 'backwards', ...options }) : null;
 // Le code en attente : aller le lire dans Discord peut recharger la page sur un téléphone.
 function attente(v) {
   try {
@@ -126,96 +116,40 @@ function coder(m, ticket) {
 }
 
 // ---- 2. la carte
-const secteur = p => f.carte.colonnes[Math.min(Math.floor(p.x * f.carte.colonnes.length), f.carte.colonnes.length - 1)] + (Math.min(Math.floor(p.y * f.carte.rangees), f.carte.rangees - 1) + 1);
 function situer(sens = 1) {
-  const monde = el('div', { className: 'monde' }, el('img', { src: '/s/carte.jpg', alt: '', draggable: false })), zone = el('div', { className: 'case' });
-  const goutte = dessin('M12 29C12 29 3 17.5 3 11a9 9 0 0 1 18 0c0 6.500-9 18-9 18Z', 36, 24); goutte.setAttribute('viewBox', '0 0 24 30'); goutte.setAttribute('height', 45);
+  const zone = el('div', { className: 'case' });
+  const goutte = dessin('M12 29C12 29 3 17.500 3 11a9 9 0 0 1 18 0c0 6.500-9 18-9 18Z', 36, 24); goutte.setAttribute('viewBox', '0 0 24 30'); goutte.setAttribute('height', 45);
   const epingle = el('div', { className: 'epingle', hidden: true }, el('i'), goutte);
-  const plus = el('button', { type: 'button', 'aria-label': 'Agrandir la carte' }, dessin(ICONES.plus)), moins = el('button', { type: 'button', 'aria-label': 'Réduire la carte' }, dessin(ICONES.moins));
-  const carte = el('div', { className: 'carte', tabIndex: 0, role: 'application', 'aria-label': 'Carte du jeu. Flèches pour déplacer le repère, Entrée pour continuer.' }, monde, epingle, el('div', { className: 'zooms' }, plus, moins));
   const dit = el('p', { role: 'status', textContent: 'Touche l\'endroit de l\'intervention' }), suite = el('button', { type: 'button', className: 'btn fort grand', textContent: 'Continuer', disabled: true, onclick: () => raconter() });
-  monde.append(zone);
-  let v = { s: 1, x: 0, y: 0 }, course = 0;
-  const MAX = 5, L = () => carte.clientWidth, H = () => carte.clientHeight, mh = () => L() / RAPPORT_CARTE;
-  const borner = ({ s, x, y }) => {
-    s = Math.min(Math.max(s, 1), MAX);
-    const caler = (d, taille, cadre) => taille <= cadre ? (cadre - taille) / 2 : Math.min(0, Math.max(cadre - taille, d));
-    return { s, x: caler(x, L() * s, L()), y: caler(y, mh() * s, H()) };
-  };
-  const poser = n => {
-    v = borner(n); monde.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.s})`;
-    carte.classList.toggle('zoom', v.s > 1.01); moins.disabled = v.s <= 1.01; plus.disabled = v.s >= MAX - .01;
-    if (point) epingle.style.transform = `translate(${v.x + point.x * L() * v.s}px, ${v.y + point.y * mh() * v.s}px)`;
-  };
-  const aller = (but, duree = 520) => {
-    cancelAnimationFrame(course);
-    const de = v, a = borner(but), t0 = performance.now();
-    if (sobre) return poser(a);
-    const pas = t => {
-      const p = Math.min((t - t0) / duree, 1), e = 1 - Math.pow(1 - p, 4);
-      poser({ s: de.s + (a.s - de.s) * e, x: de.x + (a.x - de.x) * e, y: de.y + (a.y - de.y) * e });
-      if (p < 1 && carte.isConnected) course = requestAnimationFrame(pas);
-    };
-    course = requestAnimationFrame(pas);
-  };
-  // Zoome en gardant sous le doigt l'endroit (cx, cy) du cadre.
-  const vers = (s, cx = L() / 2, cy = H() / 2) => { s = Math.min(Math.max(s, 1), MAX); return { s, x: cx - (cx - v.x) / v.s * s, y: cy - (cy - v.y) / v.s * s }; };
+  const c = creerCarte({
+    nom: 'Carte du jeu. Flèches pour déplacer le repère, Entrée pour continuer.', dessus: [epingle],
+    bouge: () => { if (point) { const p = c.pixels(point); epingle.style.transform = `translate(${p.x}px, ${p.y}px)`; } },
+    // Le premier toucher approche la carte, pour pouvoir viser juste au second.
+    touche: p => { marquer(p); if (c.zoom < 2.2) c.viser(p, 2.8); },
+  });
+  c.monde.append(zone);
   const marquer = (p, tombe = true) => {
     point = p; garder(); epingle.hidden = false; suite.disabled = false;
-    const nom = secteur(p), col = f.carte.colonnes.indexOf(nom[0]);
-    zone.style.left = col * 10 + '%'; zone.style.top = (nom[1] - 1) * 100 / 6 + '%'; zone.classList.add('vue');
+    const nom = secteur(p, f.carte);
+    zone.style.left = f.carte.colonnes.indexOf(nom[0]) * 10 + '%'; zone.style.top = (nom[1] - 1) * 100 / 6 + '%'; zone.classList.add('vue');
     dit.replaceChildren('Lieu de l\'intervention', el('b', { textContent: 'Secteur ' + nom }));
-    poser(v);
+    c.poser();
     if (tombe) {
       animer(goutte, [{ transform: 'translateY(-36px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380 });
       animer(epingle.firstChild, [{ transform: 'scale(2.4)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380 });
     }
   };
-  const doigts = new Map(); let depart = null, pince = null;
-  const ici = ev => { const r = carte.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; };
-  carte.onpointerdown = ev => {
-    if (ev.target.closest('.zooms') || ev.button) return;
-    cancelAnimationFrame(course); doigts.set(ev.pointerId, ici(ev)); try { carte.setPointerCapture(ev.pointerId); } catch {}
-    if (doigts.size === 1) depart = { ...ici(ev), v, bouge: false };
-    else if (doigts.size === 2) { const [a, b] = [...doigts.values()]; pince = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: v.s }; depart = null; }
-  };
-  carte.onpointermove = ev => {
-    if (!doigts.has(ev.pointerId)) return;
-    doigts.set(ev.pointerId, ici(ev));
-    if (pince && doigts.size === 2) { const [a, b] = [...doigts.values()]; return poser(vers(pince.s * Math.hypot(a.x - b.x, a.y - b.y) / pince.d, (a.x + b.x) / 2, (a.y + b.y) / 2)); }
-    if (!depart) return;
-    const p = ici(ev), dx = p.x - depart.x, dy = p.y - depart.y;
-    if (!depart.bouge && Math.hypot(dx, dy) < 8) return;
-    depart.bouge = true; carte.classList.add('tire'); poser({ s: v.s, x: depart.v.x + dx, y: depart.v.y + dy });
-  };
-  const lacher = ev => {
-    if (!doigts.delete(ev.pointerId)) return;
-    carte.classList.remove('tire');
-    if (doigts.size < 2) pince = null;
-    const d = depart; depart = null;
-    if (ev.type === 'pointercancel' || !d || d.bouge) return;
-    const x = (d.x - v.x) / (L() * v.s), y = (d.y - v.y) / (mh() * v.s);
-    if (x < 0 || x > 1 || y < 0 || y > 1) return;
-    marquer({ x, y });
-    // Le premier toucher approche la carte, pour pouvoir viser juste au second.
-    if (v.s < 2.2) { const s = 2.8; aller({ s, x: L() / 2 - x * L() * s, y: H() / 2 - y * mh() * s }); }
-  };
-  carte.onpointerup = carte.onpointercancel = lacher;
-  carte.addEventListener('wheel', ev => { if (!ev.ctrlKey && v.s <= 1.01) return; ev.preventDefault(); const p = ici(ev); cancelAnimationFrame(course); poser(vers(v.s * Math.exp(-ev.deltaY / (ev.ctrlKey ? 120 : 500)), p.x, p.y)); }, { passive: false });
-  plus.onclick = () => aller(vers(v.s * 1.7), 320); moins.onclick = () => aller(vers(v.s / 1.7), 320);
-  carte.onkeydown = ev => {
-    if (ev.target !== carte) return;
+  c.carte.onkeydown = ev => {
+    if (ev.target !== c.carte) return;
     if (ev.key === 'Enter' && point) return raconter();
     const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
     if (!k) return;
-    ev.preventDefault(); const p = point || { x: .5, y: .5 }, n = .01 / Math.sqrt(v.s), b = t => Math.min(Math.max(t, 0), 1);
+    ev.preventDefault(); const p = point || { x: .5, y: .5 }, n = .01 / Math.sqrt(c.zoom), b = t => Math.min(Math.max(t, 0), 1);
     marquer({ x: b(p.x + k[0] * n), y: b(p.y + k[1] * n * RAPPORT_CARTE) }, !point);
-    if (v.s > 1.01) poser({ s: v.s, x: L() / 2 - point.x * L() * v.s, y: H() / 2 - point.y * mh() * v.s });
+    if (c.zoom > 1.01) c.fixer(point);
   };
-  const taille = () => carte.isConnected ? poser(v) : removeEventListener('resize', taille);
-  addEventListener('resize', taille);
-  montrer(el('div', {}, el('h2', { textContent: 'Où ça s\'est passé ?' }), el('p', { className: 'indice', textContent: 'Touche la carte une première fois pour approcher, puis ajuste le repère' }), carte,
-    el('div', { className: 'suivant' }, dit, suite)), { sens, etape: 2 }).then(() => { poser(v); if (point) marquer(point); });
+  montrer(el('div', {}, el('h2', { textContent: 'Où ça s\'est passé ?' }), el('p', { className: 'indice', textContent: 'Touche la carte une première fois pour approcher, puis ajuste le repère' }), c.carte,
+    el('div', { className: 'suivant' }, dit, suite)), { sens, etape: 2 }).then(() => { c.poser(); if (point) marquer(point); });
 }
 
 // ---- 3. le récit
@@ -226,7 +160,7 @@ function raconter() {
   const l = 560, h = l / RAPPORT_CARTE, caler = (c, cadre, t) => Math.min(Math.max(c - cadre / 2, 0), t - cadre), gx = caler(point.x * l, 112, l), gy = caler(point.y * h, 72, h), vignette = el('i');
   vignette.style.backgroundPosition = `${-gx}px ${-gy}px`; vignette.style.setProperty('--px', point.x * l - gx + 'px'); vignette.style.setProperty('--py', point.y * h - gy + 'px');
   const form = el('form', {},
-    el('button', { type: 'button', className: 'endroit', onclick: () => situer(-1) }, vignette, el('span', {}, el('b', { textContent: 'Secteur ' + secteur(point) }), el('small', { textContent: 'Lieu de l\'intervention' })), el('em', { textContent: 'Modifier' })),
+    el('button', { type: 'button', className: 'endroit', onclick: () => situer(-1) }, vignette, el('span', {}, el('b', { textContent: 'Secteur ' + secteur(point, f.carte) }), el('small', { textContent: 'Lieu de l\'intervention' })), el('em', { textContent: 'Modifier' })),
     champs.lieu, el('div', { className: 'cote' }, champs.date, champs.heure), ...f.questions.filter(q => !['lieu', 'date', 'heure'].includes(q.id)).map(q => champs[q.id]), erreur, bouton);
   form.oninput = () => { for (const q of f.questions) saisie[q.id] = form.elements[q.id].value; garder(); };
   form.onsubmit = async ev => {

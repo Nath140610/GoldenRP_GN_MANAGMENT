@@ -176,7 +176,8 @@ class Bot(discord.Client):
         intents = discord.Intents.none()
         intents.guilds = True
         intents.members = True
-        super().__init__(intents=intents, allowed_mentions=MUET)
+        intents.guild_messages = True  # pour savoir qu'un rapport a été supprimé ; jamais le contenu
+        super().__init__(intents=intents, allowed_mentions=MUET, max_messages=None)
         self.tree = app_commands.CommandTree(self)
         self.tree.add_command(commandes(service.commande))
         self.service = service
@@ -579,7 +580,8 @@ class Bot(discord.Client):
     async def envoyer_papier(self, guild, salon, genre, dessin, titre, *suite):
         """Dessine et poste un papier. Le numéro n'est pris que si l'envoi réussit."""
         async with self.verrous.setdefault((genre, guild.id), asyncio.Lock()):
-            image = await asyncio.to_thread(dessin, self.numero(guild, genre))
+            numero = self.numero(guild, genre)
+            image = await asyncio.to_thread(dessin, numero)
             octets, nom = image.getvalue(), f"{genre}.jpg"
             message = await salon.send(file=discord.File(image, nom), view=page(
                 ui.MediaGallery(discord.MediaGalleryItem(f"attachment://{nom}", description=titre[:256])),
@@ -587,7 +589,7 @@ class Bot(discord.Client):
             numeros = self.base.conf(guild.id).setdefault("numeros", {})
             numeros[genre] = numeros.get(genre, 0) + 1
             await self.base.sauver(guild.id)
-            return octets, message.id
+            return octets, message.id, numero
 
     async def envoyer_mandat(self, guild, salon, m):
         icone = await self.image(guild.icon)
@@ -630,12 +632,17 @@ class Bot(discord.Client):
             self.base.conf(guild.id).setdefault("matricules", {})[str(membre.id)] = r["matricule"]
         try:
             async with self.site.dessins:
-                octets, message = await self.envoyer_rapport(guild, salon, membre, r)
+                octets, message, numero = await self.envoyer_rapport(guild, salon, membre, r)
         except Exception as e:
             self.rapports.pop(qui, None)  # rien n'est parti : la personne peut réessayer
             if isinstance(e, discord.HTTPException):
                 raise ValueError("Discord a refusé l'envoi dans le salon des rapports, préviens le staff")
             raise
+        try:
+            await self.base.garder_rapport(guild.id, salon.id, message, membre.id, numero,
+                                           {**r, "nom": membre.display_name})
+        except Exception as e:  # le rapport est posté : il manquera seulement sur la carte
+            print(f"Rapport non gardé sur {guild.name} : {type(e).__name__} {e}")
         adresse = f"{guild.id}:{salon.id}:{message}"
         garder(self.deposes, message, r)
         self.brouillons.pop(qui, None)
@@ -674,6 +681,7 @@ class Bot(discord.Client):
         if texte:
             await inter.edit_original_response(view=vue_rapport(adresse, texte, True, nom))
             return
+        await self.oublier_rapports(serveur, {message})
         qui = (serveur, inter.user.id)
         self.rapports.pop(qui, None)  # il peut en refaire un tout de suite
         ancien = self.deposes.pop(message, None)
@@ -765,6 +773,35 @@ class Bot(discord.Client):
     async def on_member_remove(self, membre):
         if membre.id in suivis(self, membre.guild):
             self.programmer(membre.guild)
+
+    # Un rapport supprimé dans Discord par le staff quitte aussi la carte et le casier.
+
+    async def oublier_rapports(self, serveur, messages):
+        try:
+            await self.base.oublier_rapports(serveur, set(messages))
+        except Exception as e:  # retiré plus tard, quand quelqu'un l'ouvrira
+            print(f"Rapport non oublié : {type(e).__name__} {e}")
+
+    async def on_raw_message_delete(self, x):
+        if x.guild_id and x.channel_id == (self.base.conf(x.guild_id).get("rapport") or {}).get("arrivee"):
+            await self.oublier_rapports(x.guild_id, {x.message_id})
+
+    async def on_raw_bulk_message_delete(self, x):
+        if x.guild_id and x.channel_id == (self.base.conf(x.guild_id).get("rapport") or {}).get("arrivee"):
+            await self.oublier_rapports(x.guild_id, x.message_ids)
+
+    async def image_rapport(self, guild, salon, message):
+        """L'adresse de l'image du rapport, None si on ne peut pas la lire. LookupError : supprimé."""
+        lieu = guild.get_channel(salon)
+        if not lieu:
+            return None
+        try:
+            media = image_de(await lieu.fetch_message(message))
+        except discord.NotFound:
+            raise LookupError
+        except discord.HTTPException:
+            return None
+        return media.url if media else None
 
     def lien_rapport(self, guild):
         return f"{self.site.url}/rapport/{guild.id}{self.site.suffixe(self.service)}"

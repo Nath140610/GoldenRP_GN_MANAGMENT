@@ -53,21 +53,8 @@
 .qui-code .erreur { min-height: 1.45em; margin: 8px 0; }
 .qui-code .btn { font-variant-numeric: tabular-nums; }
 
-/* carte */
-.carte { position: relative; margin-top: 20px; aspect-ratio: 1536 / 874; overflow: hidden; border-radius: 14px; background: #173b3f; cursor: crosshair; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
-.carte.zoom { touch-action: none; } .carte.tire { cursor: grabbing; }
-.monde { position: absolute; inset: 0 auto auto 0; width: 100%; aspect-ratio: 1536 / 874; transform-origin: 0 0; will-change: transform; }
-.monde img { display: block; width: 100%; height: 100%; -webkit-user-drag: none; pointer-events: none; }
-.monde::after { content: ""; position: absolute; inset: 0; opacity: .22; pointer-events: none;
-  background: linear-gradient(90deg, #fff 1px, transparent 1px) 0 0 / 10% 100%, linear-gradient(#fff 1px, transparent 1px) 0 0 / 100% 16.6667%; }
-.case { position: absolute; width: 10%; height: 16.6667%; background: rgb(255 255 255 / .2); opacity: 0; transition: opacity .3s var(--courbe); }
-.case.vue { opacity: 1; }
-.epingle { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
-.epingle svg { position: absolute; left: -18px; top: -44px; stroke: #fff; fill: #d3212c; stroke-width: 1.5; }
-.epingle i { position: absolute; left: -7px; top: -4px; width: 14px; height: 8px; border-radius: 50%; background: rgb(0 0 0 / .45); }
-.zooms { position: absolute; right: 12px; bottom: 12px; display: grid; gap: 4px; }
-.zooms button { width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 10px; background: #fff; color: #111b30; box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: background-color .15s var(--courbe), opacity .15s var(--courbe), transform .15s var(--courbe); }
-.zooms button:hover { background: #eef1f5; } .zooms button:active { transform: scale(.95); } .zooms button:disabled { opacity: .55; }
+/* carte : le reste est dans carte.css */
+.rapport .carte { margin-top: 20px; }
 /* toujours à portée, même quand la carte dépasse de l'écran */
 .suivant { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 80px; padding: 12px 0; background: var(--fond, #fff); }
 .suivant p { font-size: 17px; color: var(--second); } .suivant b { display: block; font-size: 22px; color: var(--texte); font-variant-numeric: tabular-nums; }
@@ -75,7 +62,7 @@
 /* récit */
 .endroit { display: flex; align-items: center; gap: 16px; width: 100%; margin-top: 24px; padding: 8px; border: 1px solid var(--filet); border-radius: 14px; background: none; text-align: left; transition: background-color .15s var(--courbe); }
 .endroit:hover { background: var(--haut); }
-.endroit i { position: relative; width: 112px; height: 72px; border-radius: 6px; background: url(/s/carte.jpg) no-repeat; background-size: 560px auto; flex: none; }
+.endroit i { position: relative; width: 112px; height: 72px; border-radius: 6px; background: url(/s/carte.webp) no-repeat; background-size: 560px auto; flex: none; }
 .endroit i::after { content: ""; position: absolute; left: calc(var(--px) - 6px); top: calc(var(--py) - 6px); width: 12px; height: 12px; border-radius: 50%; background: #d3212c; border: 2px solid #fff; }
 .endroit span { flex: 1; } .endroit small { display: block; color: var(--second); font-size: 15px; font-weight: 500; }
 .endroit em { font-style: normal; color: var(--ciel); padding-right: 12px; }
