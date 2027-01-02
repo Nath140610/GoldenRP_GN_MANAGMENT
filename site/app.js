@@ -16,11 +16,13 @@ function el(balise, props = {}, ...enfants) {
   n.append(...enfants);
   return n;
 }
+// À la place d'AbortSignal.timeout, inconnu des iPhone avant iOS 16.
+function delai(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 async function api(chemin, methode = 'GET', corps) {
   let r;
   try {
     // Une lecture sans réponse est abandonnée au bout de 20 s (90 s pour l'aperçu, long à dessiner) : elle sera relancée, la page ne reste pas figée.
-    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? AbortSignal.timeout(chemin.endsWith('apercu') ? 90e3 : 20e3) : undefined, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
+    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? delai(chemin.endsWith('apercu') ? 90e3 : 20e3) : undefined, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
       body: corps && JSON.stringify(corps) });
   } catch { throw Error('Le site ne répond plus, réessaie dans un instant'); }
   const d = await r.json().catch(() => ({}));
@@ -570,7 +572,7 @@ function allerBot(code, serveur) {
   const q = new URLSearchParams();
   if (code !== 'gendarmerie') q.set('bot', code);
   if (serveur) q.set('serveur', serveur);
-  const vers = '/' + (q.size ? '?' + q : '') + location.hash;
+  const vers = '/' + (String(q) && '?' + q) + location.hash;
   if (vers === location.pathname + location.search + location.hash) location.reload();
   else location.href = vers;
 }

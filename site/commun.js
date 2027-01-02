@@ -8,10 +8,12 @@ function el(balise, props = {}, ...enfants) {
   n.append(...enfants.filter(e => e != null && e !== false));
   return n;
 }
+// À la place d'AbortSignal.timeout, inconnu des iPhone avant iOS 16.
+function delai(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 async function api(chemin, methode = 'GET', corps) {
   let r;
   try {
-    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? AbortSignal.timeout(20e3) : undefined, body: corps && JSON.stringify(corps),
+    r = await fetch('/api/' + chemin, { method: methode, signal: methode === 'GET' ? delai(20e3) : undefined, body: corps && JSON.stringify(corps),
       headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' } });
   } catch { throw Object.assign(Error('Le site ne répond plus, réessaie dans un instant'), { code: 0 }); }
   if (r.ok && r.headers.get('Content-Type').startsWith('image/')) return r.blob();
