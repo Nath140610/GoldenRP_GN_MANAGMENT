@@ -2,6 +2,7 @@
 .venv/
 __pycache__/
 donnees.json
+donnees-*.json
 donnees.tmp
 apercu/
 .claude/

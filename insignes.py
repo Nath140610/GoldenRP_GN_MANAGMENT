@@ -4,6 +4,7 @@ Un modèle assemble un patch (forme, fond), un grade, un emblème et un texte. L
 de la bibliothèque et ceux créés sur le site passent par le même dessin.
 """
 import base64
+import hashlib
 import io
 import json
 import math
@@ -636,6 +637,47 @@ def police_pour(texte, gras=True):
 
 
 def en_png(m, taille=160):
+    cle = json.dumps([m, taille], sort_keys=True)
+    if taille > 160:  # aperçu de l'atelier : change à chaque geste
+        return _png(cle)
+    return prets().get(hashlib.sha1(cle.encode()).hexdigest()) or _png_garde(cle)
+
+
+def _png(cle):
+    m, taille = json.loads(cle)
     sortie = io.BytesIO()
     dessiner(m, taille).save(sortie, "PNG")
     return "data:image/png;base64," + base64.b64encode(sortie.getvalue()).decode()
+
+
+_png_garde = lru_cache(64)(_png)
+
+# Les insignes fournis sont dessinés d'avance : sur Render gratuit, tout redessiner au
+# démarrage bloquait la première page plus de 10 s. Après un changement de ce fichier,
+# relancer « python insignes.py » ; en attendant, ils sont simplement redessinés.
+PRETS = Path(__file__).parent / "insignes.json"
+
+
+def empreinte():
+    return hashlib.sha1(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+@lru_cache(1)
+def prets():
+    try:
+        d = json.loads(PRETS.read_text(encoding="utf-8"))
+        return d["images"] if d["empreinte"] == empreinte() else {}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def preparer():
+    lots = [(m, 160) for lib, *_ in COLLECTIONS.values() for _, _, m in lib.values()]
+    lots += [(modele(embleme=c), 96) for c in EMBLEMES]
+    cles = [json.dumps([m, t], sort_keys=True) for m, t in lots]
+    images = {hashlib.sha1(c.encode()).hexdigest(): _png(c) for c in cles}
+    PRETS.write_text(json.dumps({"empreinte": empreinte(), "images": images}, indent=0), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    preparer()
