@@ -21,8 +21,8 @@ MESURES = {"force": "Entrer de force dans les lieux", "fouille": "Fouiller les p
            "vehicules": "Fouiller et saisir les véhicules"}
 MOIS = ("janvier février mars avril mai juin juillet août septembre octobre novembre décembre").split()
 
-# Les questions du rapport, au même format que celles des formulaires.
-RAPPORT = [
+# Les questions du rapport de chaque service, au même format que celles des formulaires.
+RAPPORTS = {"gendarmerie": [
     {"id": "date", "type": "date", "titre": "Date", "requis": True},
     {"id": "heure", "type": "heure", "titre": "Heure", "requis": True},
     {"id": "matricule", "type": "court", "titre": "Ton matricule", "requis": True, "max": 20},
@@ -31,7 +31,28 @@ RAPPORT = [
      "max": 999999999},
     {"id": "lieu", "type": "court", "titre": "Lieu", "requis": False, "max": 80},
     {"id": "faits", "type": "long", "titre": "Ce qu'il s'est passé", "requis": False, "max": 900},
-]
+], "pompiers": [
+    {"id": "date", "type": "date", "titre": "Date", "requis": True},
+    {"id": "heure", "type": "heure", "titre": "Heure", "requis": True},
+    {"id": "nature", "type": "court", "titre": "Type d'intervention", "requis": True, "max": 60},
+    {"id": "lieu", "type": "court", "titre": "Lieu", "requis": True, "max": 80},
+    {"id": "victimes", "type": "court", "titre": "Victimes et leur état", "requis": False, "max": 160},
+    {"id": "faits", "type": "long", "titre": "Ce qu'il s'est passé", "requis": True, "max": 900},
+]}
+# Les mêmes dans la fenêtre Discord, limitée à cinq champs : clé, nom, aide, requis, longueur, grand champ.
+FENETRES = {"gendarmerie": (
+    ("quand", "Date et heure", None, True, 30, False),
+    ("matricule", "Ton matricule", None, True, 20, False),
+    ("contrevenant", "Nom de la personne sanctionnée", None, True, 60, False),
+    ("amende", "Montant de l'amende", "Laisse vide s'il n'y en a pas", False, 15, False),
+    ("faits", "Lieu et faits", "Facultatif", False, 900, True),
+), "pompiers": (
+    ("quand", "Date et heure", None, True, 30, False),
+    ("nature", "Type d'intervention", "Incendie, accident, secours à une personne", True, 60, False),
+    ("lieu", "Lieu", None, True, 80, False),
+    ("victimes", "Victimes et leur état", "Laisse vide s'il n'y en a pas", False, 160, False),
+    ("faits", "Ce qu'il s'est passé", None, True, 900, True),
+)}
 
 
 def maintenant():
@@ -87,24 +108,28 @@ def depuis_discord(saisie):
     except ValueError:
         raise ValueError("Cette date ou cette heure n'existe pas")
     r["date"], r["heure"] = d.date().isoformat(), d.strftime("%H:%M")
-    amende = re.sub(r"[\s€]", "", saisie["amende"]).lower()
-    r["amende"] = "" if amende in ("aucune", "non", "rien") else amende
+    if "amende" in saisie:
+        amende = re.sub(r"[\s€]", "", saisie["amende"]).lower()
+        r["amende"] = "" if amende in ("aucune", "non", "rien") else amende
     return r
 
 
 def vers_discord(r):
     """L'inverse : un rapport déjà vérifié, prêt à être corrigé dans la fenêtre Discord."""
-    return {"quand": f"{date.fromisoformat(r['date']):%d/%m/%Y} {r['heure']}", "matricule": r["matricule"],
+    quand = f"{date.fromisoformat(r['date']):%d/%m/%Y} {r['heure']}"
+    if "nature" in r:  # pompiers : chaque question a son champ
+        return {"quand": quand, **{k: r[k] for k in ("nature", "lieu", "victimes", "faits")}}
+    return {"quand": quand, "matricule": r["matricule"],
             "contrevenant": r["contrevenant"], "amende": str(r["amende"] or ""),
             "faits": "\n".join(x for x in (r["lieu"], r["faits"]) if x)[:900]}
 
 
-def valider_rapport(brut):
+def valider_rapport(brut, service="gendarmerie"):
     if not isinstance(brut, dict):
         raise ValueError("Format inattendu")
     r = {}
     r["date"], r["heure"] = jour_heure(brut)
-    for q in RAPPORT:
+    for q in RAPPORTS[service]:
         if q["type"] in ("court", "long"):
             v = str(brut.get(q["id"]) or "")
             if len(v) > q["max"]:
@@ -112,6 +137,8 @@ def valider_rapport(brut):
             r[q["id"]] = (ligne if q["type"] == "court" else paragraphe)(v, q["max"])
             if q["requis"] and not r[q["id"]]:
                 raise ValueError(f"Il manque une réponse : {q['titre']}")
+    if service != "gendarmerie":
+        return r
     amende = str(brut.get("amende") or "").strip()
     if amende and not (amende.isascii() and amende.isdigit() and int(amende) <= 999999999):
         raise ValueError("Écris le montant de l'amende avec des chiffres seulement")

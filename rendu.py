@@ -406,25 +406,31 @@ def promotion(promus, icone=None, nom_serveur="", th=GENDARMERIE):
 
 # ---------------------------------------------------------------- rapport d'intervention
 
-def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, nom_serveur=""):
-    """`r` : date et heure déjà mises en forme, matricule, contrevenant, amende, lieu, faits."""
-    x, dr, entete = X_NOM, L - MARGE, 208
-    place, aside = dr - x, 270
-    gros = 58 if len(r["contrevenant"]) <= 32 else 44  # un nom très long doit rester entier
-    nom = couper(propre(r["contrevenant"]), lambda t: largeur(t, gros), place - aside - 30)
+def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, nom_serveur="", grade="",
+            th=GENDARMERIE):
+    """`r` : un rapport vérifié, date et heure déjà mises en forme. Celui des pompiers a une `nature`
+    et des `victimes` ; celui de la gendarmerie un `contrevenant`, une `amende` et un `matricule`."""
+    x, dr, entete, secours = X_NOM, L - MARGE, 208, "nature" in r
+    place, aside = dr - x, 0 if secours else 270
+    sujet = r["nature"] if secours else r["contrevenant"]
+    gros = 58 if len(sujet) <= 32 else 44  # un nom très long doit rester entier
+    nom = couper(propre(sujet), lambda t: largeur(t, gros), place - (aside + 30 if aside else 0))
     lieu = lignes(propre(r["lieu"]), 38, place - 500, 3) if r["lieu"] else ["Non précisé"]
-    faits = []
-    for par in r["faits"].split("\n"):
-        faits += couper(propre(par), lambda t: largeur(t, 32, False), place) if par.strip() else [""]
-    if not r["faits"]:
-        faits = []
+    suite = [("Victimes", r["victimes"] or "Aucune"), ("Déroulement", r["faits"])] if secours else [
+        ("Les faits", r["faits"])]
     y_date = entete + 128 + 62 * len(nom)
-    y_faits = y_date + 122 + 42 * len(lieu)
-    y_pied = y_faits + (92 + 42 * len(faits) if faits else 0)
+    y_pied, blocs = y_date + 122 + 42 * len(lieu), []
+    for titre, texte in suite:
+        if texte:
+            corps = []
+            for par in texte.split("\n"):
+                corps += couper(propre(par), lambda t: largeur(t, 32, False), place) if par.strip() else [""]
+            blocs.append((y_pied, titre, corps))
+            y_pied += 92 + 42 * len(corps)
     h = y_pied + 214
     img = Image.new("RGB", (L * E, h * E), FEUILLE)
-    tissu(img, 0, entete, BANDE, h)
-    en_tete(img, entete, icone, "Rapport", nom_serveur)
+    tissu(img, 0, entete, BANDE, h, th)
+    en_tete(img, entete, icone, "Rapport", nom_serveur, th)
     if insigne:
         patch(img, insigne, BANDE / 2, entete + 124, 138)
     d = ImageDraw.Draw(img)
@@ -432,31 +438,32 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, nom_serveu
     def filet(y, c=FILET, ep=2):
         d.rectangle((x * E, y * E, dr * E, y * E + ep), fill=c)
 
-    ecrire(d, (x, entete + 50), "Personne sanctionnée", 29, SECOND, gras=False)
+    ecrire(d, (x, entete + 50), "Intervention" if secours else "Personne sanctionnée", 29, SECOND, gras=False)
     for i, l in enumerate(nom):
         ecrire(d, (x, entete + 102 + i * 62), l, gros, ENCRE)
-    ecrire(d, (dr, entete + 50), "Amende", 29, SECOND, "rm", False)
-    montant = f"{r['amende']:,}".replace(",", "\u00a0") + "\u00a0€" if r["amende"] else "Aucune"
-    taille = 58 if r["amende"] else 42
-    while largeur(montant, taille) > aside:
-        taille -= 2
-    ecrire(d, (dr, entete + 102), montant, taille, ROUGE if r["amende"] else SECOND, "rm")
+    if not secours:
+        ecrire(d, (dr, entete + 50), "Amende", 29, SECOND, "rm", False)
+        montant = f"{r['amende']:,}".replace(",", "\u00a0") + "\u00a0€" if r["amende"] else "Aucune"
+        taille = 58 if r["amende"] else 42
+        while largeur(montant, taille) > aside:
+            taille -= 2
+        ecrire(d, (dr, entete + 102), montant, taille, ROUGE if r["amende"] else SECOND, "rm")
     filet(y_date)
     for champ, valeur, decal in (("Date", [r["date"]], 0), ("Heure", [r["heure"]], 345), ("Lieu", lieu, 500)):
         ecrire(d, (x + decal, y_date + 38), champ, 29, SECOND, gras=False)
         for i, l in enumerate(valeur):
             ecrire(d, (x + decal, y_date + 84 + i * 42), l, 38, ENCRE)
-    if faits:
-        filet(y_faits)
-        ecrire(d, (x, y_faits + 38), "Les faits", 29, SECOND, gras=False)
-        for i, l in enumerate(faits):
-            ecrire(d, (x, y_faits + 84 + i * 42), l, 32, ENCRE, gras=False)
+    for y, titre, corps in blocs:
+        filet(y)
+        ecrire(d, (x, y + 38), titre, 29, SECOND, gras=False)
+        for i, l in enumerate(corps):
+            ecrire(d, (x, y + 84 + i * 42), l, 32, ENCRE, gras=False)
     filet(y_pied, ENCRE, 4 * E - 1)
     portrait(img, avatar, auteur, x, y_pied + 32, 104)
-    xt = x + 128
+    xt, sous = x + 128, propre(grade) if secours else f"Matricule {propre(r['matricule'])}"
     ecrire(d, (xt, y_pied + 50), "Rédigé par", 29, SECOND, gras=False)
     ecrire(d, (xt, y_pied + 90), tronque(propre(auteur), 42, 480), 42, ENCRE)
-    ecrire(d, (xt, y_pied + 130), tronque(f"Matricule {propre(r['matricule'])}", 31, 480, False), 31, BLEU, gras=False)
+    ecrire(d, (xt, y_pied + 130), tronque(sous, 31, 480, False), 31, th.accent, gras=False)
     ecrire(d, (dr, y_pied + 50), "Numéro", 29, SECOND, "rm", False)
     ecrire(d, (dr, y_pied + 90), numero, 42, ENCRE, "rm")
     ecrire(d, (x, h - 34), "Document fictif, réservé au jeu de rôle", 26, SECOND, gras=False)

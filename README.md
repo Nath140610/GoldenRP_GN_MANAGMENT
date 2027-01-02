@@ -60,7 +60,7 @@ qui ont la permission « Gérer le serveur » peuvent modifier un serveur. Le pr
 ## Le bot des pompiers
 
 Un deuxième bot, sur le même site et le même Render. Il gère les équipes, avec ses grades, ses insignes et ses
-couleurs, et les formulaires de demande ; pas encore les rapports et mandats.
+couleurs, les formulaires de demande et les rapports d'intervention ; pas encore les mandats.
 
 1. Portail Discord : crée une application, puis onglet **Bot**, active **Server Members Intent** et copie le token.
 2. Render, **Environment** : ajoute `DISCORD_TOKEN_POMPIERS` avec ce token.
@@ -116,6 +116,7 @@ arrêt, amener, recherche). Le papier se dessine en direct, puis le bot l'envoie
 L'onglet **Rapports** poste un bouton « Faire un rapport ». Tous les membres peuvent s'en servir sans quitter
 Discord : date, heure, matricule, personne sanctionnée, amende. Le bouton « Par le site » dépanne quand Render a
 endormi le bot, car un bouton Discord ne le réveille pas. Le rapport arrive en image dans le salon choisi par le staff.
+Chez les pompiers, il demande plutôt le type d'intervention, le lieu, les victimes et ce qu'il s'est passé.
 L'auteur reçoit une copie en message privé, avec un bouton pour supprimer son rapport s'il s'est trompé, puis un autre
 pour le refaire. Si ses messages privés sont fermés, le bouton apparaît dans la réponse du bot, visible par lui seul.
 

@@ -475,7 +475,8 @@ class Bot(discord.Client):
         elif f.get("arrivee"):  # le lien sert de secours quand l'hébergeur a endormi le bot
             elements.append(ui.ActionRow(
                 ui.Button(label="Faire un rapport", custom_id="gn:rapport", style=discord.ButtonStyle.primary),
-                ui.Button(label="Par le site", url=f"{self.site.url}/rapport/{guild.id}")))
+                ui.Button(label="Par le site", url=f"{self.site.url}/rapport/{guild.id}"
+                                                 f"{self.site.suffixe(self.service)}")))
         else:
             elements.append(ui.ActionRow(ui.Button(label="Faire une demande",
                                                    url=self.lien_formulaire(guild, f))))
@@ -594,7 +595,7 @@ class Bot(discord.Client):
         reglage = self.rapport_ouvert(guild)
         if not reglage:
             raise ValueError("Les rapports sont fermés pour le moment")
-        r = papiers.valider_rapport(brut)
+        r = papiers.valider_rapport(brut, self.service.code)
         salon = guild.get_channel(reglage["arrivee"])
         if not salon:
             raise ValueError("Le salon des rapports n'existe plus, préviens le staff")
@@ -663,8 +664,9 @@ class Bot(discord.Client):
         return await self.envoyer_papier(
             guild, salon, "rapport",
             lambda n: rendu.rapport(pret, n, membre.display_name, avatar,
-                                    siennes[0].insigne if siennes else None, icone, guild.name),
-            f"Rapport de {membre.display_name} sur {r['contrevenant']}",
+                                    siennes[0].insigne if siennes else None, icone, guild.name,
+                                    siennes[0].nom if siennes else "", self.service.theme),
+            f"Rapport de {membre.display_name} : {r.get('contrevenant') or r.get('nature')}",
             ui.TextDisplay(f"Rapport de {membre.mention}"))
 
     async def planches(self, guild):
@@ -702,7 +704,7 @@ class Bot(discord.Client):
             return
         numero = await self.matricule(guild, membre)
         await inter.response.send_modal(FenetreRapport(
-            guild, membre, {"matricule": numero, **self.brouillons.get((guild.id, membre.id), {})}))
+            self.service.code, guild, membre, {"matricule": numero, **self.brouillons.get((guild.id, membre.id), {})}))
 
     # Les boutons sont reconnus par leur identifiant : ils survivent aux redémarrages.
 
@@ -738,16 +740,11 @@ class Bot(discord.Client):
 class FenetreRapport(ui.Modal):
     """Le rapport, rempli dans Discord. Une fenêtre y contient cinq champs au maximum."""
 
-    def __init__(self, guild, membre, brouillon):
+    def __init__(self, service, guild, membre, brouillon):
         super().__init__(title="Rapport d'intervention", timeout=3600)
         self.guild, self.membre = guild, membre
         self.champs = {}
-        for cle, nom, aide, requis, maxi, long in (
-                ("quand", "Date et heure", None, True, 30, False),
-                ("matricule", "Ton matricule", None, True, 20, False),
-                ("contrevenant", "Nom de la personne sanctionnée", None, True, 60, False),
-                ("amende", "Montant de l'amende", "Laisse vide s'il n'y en a pas", False, 15, False),
-                ("faits", "Lieu et faits", "Facultatif", False, 900, True)):
+        for cle, nom, aide, requis, maxi, long in papiers.FENETRES[service]:
             defaut = brouillon.get(cle) or (
                 papiers.maintenant().strftime("%d/%m/%Y %H:%M") if cle == "quand" else None)
             self.champs[cle] = ui.TextInput(

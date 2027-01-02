@@ -14,7 +14,7 @@ class Service:
     table: str  # les réglages de chaque bot sont séparés, même sur un serveur commun
     commande: str
     theme: rendu.Theme
-    complet: bool  # rapports et mandats, en plus des équipes et des formulaires
+    complet: bool  # mandats et matricules, en plus des équipes, formulaires et rapports
     logo: str
     exemple: str  # aide affichée quand il n'y a encore aucune équipe
     embleme: str

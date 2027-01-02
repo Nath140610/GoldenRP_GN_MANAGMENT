@@ -54,7 +54,7 @@ LOGOS = {"gendarmerie": "logo.png", "gign": "logo-gign.png", "police": "logo-pol
 # Le bot visé par la requête en cours : chaque requête a son propre contexte.
 MOTEUR = contextvars.ContextVar("moteur")
 # Ce que seuls les services complets proposent.
-PAPIERS = re.compile(r"/(rapport|mandat)(/|$)")
+PAPIERS = re.compile(r"/mandat(/|$)")
 # Répondre à un formulaire ne demande pas de se connecter : le pseudo Discord suffit.
 PUBLIC = re.compile(r"/api/demande/\d{1,21}/[a-z0-9]{1,32}")
 ESSAIS, FENETRE = 12, 600  # envois sans connexion acceptés par adresse, sur dix minutes
@@ -192,7 +192,7 @@ class Site:
                 raise web.HTTPForbidden()
         try:
             if PAPIERS.search(request.path) and not self.moteur.service.complet:
-                raise ValueError("Ce bot ne gère pas les rapports et les mandats")
+                raise ValueError("Ce bot ne gère pas les mandats")
             reponse = await handler(request)
         except ValueError as e:
             reponse = web.json_response({"erreur": str(e)}, status=400)
@@ -268,7 +268,7 @@ class Site:
         # Après la connexion, on revient à la page demandée, si c'est bien une des nôtres.
         vers = requete.query.get("vers", "")
         if not re.fullmatch(r"/\?bot=[a-z]{1,20}|/demande(/\d{1,21}/[a-z0-9]{1,32})?(\?bot=[a-z]{1,20})?|"
-                            r"/rapport/\d{1,21}|/admin|"
+                            r"/rapport/\d{1,21}(\?bot=[a-z]{1,20})?|/admin|"
                             r"/formulaires(\?(bot=[a-z]{1,20})?&?(serveur=\d{1,21})?)?", vers):
             vers = "/"
         self.cookie(reponse, "etat", self.signer({"etat": etat, "vers": vers, "fin": time.time() + 600}), 600)
@@ -614,11 +614,9 @@ class Site:
                          "lien": f"/demande/{g.id}/{f['id']}{self.suffixe(b.service)}"}
                         for f in c.get("formulaires", [])
                         if f["ouvert"] and (f.get("message") or f["id"] in groupe)]
-        for g in self.moteur.guilds:
-            r = self.moteur.base.conf(g.id).get("rapport")
-            if r and r.get("message") and g.get_member(requete["uid"]) and not self.moteur.en_pause(g):
-                res.append({"serveur": g.name, "icone": self.icone(g), "titre": r["titre"],
-                            "lien": f"/rapport/{g.id}"})
+                if c.get("rapport", {}).get("message"):
+                    res.append({"serveur": g.name, "icone": self.icone(g), "titre": c["rapport"]["titre"],
+                                "lien": f"/rapport/{g.id}{self.suffixe(b.service)}"})
         return web.json_response({"formulaires": res})
 
     async def voir_formulaire(self, requete):
@@ -664,10 +662,10 @@ class Site:
         ouvert = bool(self.moteur.rapport_ouvert(guild))
         numero = await self.moteur.matricule(guild, membre) if ouvert else None
         questions = [{**q, "defaut": numero} if q["id"] == "matricule" and numero else q
-                     for q in papiers.RAPPORT]
+                     for q in papiers.RAPPORTS[self.moteur.service.code]]
         return web.json_response({
             "serveur": guild.name, "icone": self.icone(guild), "membre": membre.display_name,
-            "titre": "Rapport d'intervention", "texte": "", "ouvert": ouvert,
+            "style": self.moteur.service.code, "titre": "Rapport d'intervention", "texte": "", "ouvert": ouvert,
             "questions": questions if ouvert else [], "derniere": None})
 
     async def deposer_rapport(self, requete):

@@ -250,7 +250,7 @@ function rapports(reglage) {
   } });
   const retirer = async () => { try { await api(base() + 'rapport', 'DELETE'); rapports(null); dire('Bouton retiré'); } catch (e) { dire(e.message, true); } };
   $('detail').replaceChildren(el('div', { className: 'barre' }, el('h2', { textContent: "Rapports d'intervention" })),
-    el('p', { className: 'explication', textContent: "Tous les membres du serveur peuvent cliquer sur le bouton. Une fenêtre s'ouvre dans Discord, ils y mettent la date, l'heure, leur matricule, le nom de la personne sanctionnée et l'amende, puis le bot poste le rapport en image." }),
+    el('p', { className: 'explication', textContent: `Tous les membres du serveur peuvent cliquer sur le bouton. Une fenêtre s'ouvre dans Discord, ils y mettent la date, l'heure, ${quelBot === 'pompiers' ? "le type d'intervention, le lieu, les victimes et ce qu'il s'est passé" : "leur matricule, le nom de la personne sanctionnée et l'amende"}, puis le bot poste le rapport en image.` }),
     el('div', { className: 'bloc' }, legende('r-salon', 'Mettre le bouton dans', salon), legende('r-arrivee', 'Poster les rapports dans', arrivee), el('div', {}, envoyer)),
     reglage ? el('div', { className: 'pied' }, confirmer(el('button', { className: 'btn danger', textContent: 'Retirer le bouton' }), 'Confirmer le retrait', retirer), el('span', { textContent: 'Les rapports déjà postés restent dans Discord' })) : '');
 }
@@ -317,7 +317,7 @@ async function lancer() {
     return;
   }
   $('equipes').href = '/' + (quelBot && `?bot=${quelBot}`) + location.hash;
-  for (const v of ['mandats', 'rapports']) $('v-' + v).hidden = !r.complet;
+  $('v-mandats').hidden = !r.complet;
   if (!r.serveurs.length) {
     charge();
     document.body.classList.add('sans-serveur');
