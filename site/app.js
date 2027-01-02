@@ -499,6 +499,7 @@ function apercuBientot() { clearTimeout(minuteurApercu); minuteurApercu = setTim
 async function rafraichirApercu() {
   const n = ++numero, serveur = g;
   $('planches').classList.add('charge');
+  if (!$('planches').querySelector('img')) $('planches').replaceChildren(el('div', { className: 'chargement' }, orbe()));
   try {
     const r = await api(`serveurs/${serveur.id}/apercu`);
     if (n !== numero || serveur !== g) return;
@@ -634,7 +635,8 @@ async function lancer() {
     if (e.code === 401 && !cle) return location.replace('/connexion'); // session terminée
     // Bot qui redémarre, coupure ou site trop lent : on réessaie tout seul. Seul un vrai refus (4xx) s'arrête là.
     const encore = !e.code || e.code >= 500;
-    $('charge').textContent = encore ? 'Le bot redémarre, la page va s\'ouvrir toute seule…' : e.message;
+    $('charge').lastElementChild.textContent = encore ? 'Le bot redémarre, la page va s\'ouvrir toute seule…' : e.message;
+    $('charge').firstElementChild.hidden = !encore;
     if (encore) setTimeout(lancer, 3000);
     return;
   }

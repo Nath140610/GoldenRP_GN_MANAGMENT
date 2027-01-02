@@ -264,14 +264,14 @@ async function lancer() {
   try { r = await api('serveurs'); }
   catch (e) {
     if (e.code === 401) return location.replace(connexion());
-    if (!encore(e)) return dire(e.message, true);
-    dire('Le bot redémarre, la page va s\'ouvrir toute seule…');
+    if (!encore(e)) { charge(); return dire(e.message, true); }
+    charge(REDEMARRE);
     setTimeout(lancer, 3000);
     return;
   }
-  dire('');
   $('equipes').href = '/' + location.hash;
   if (!r.serveurs.length) {
+    charge();
     document.body.classList.add('sans-serveur');
     return $('detail').replaceChildren(el('div', { className: 'accueil' }, el('h2', { textContent: 'Aucun serveur à gérer' }),
       el('p', { textContent: 'Il faut la permission « Gérer le serveur » sur un serveur où le bot est présent.' })));
@@ -285,7 +285,7 @@ async function lancer() {
   };
   $('serveur').onchange = () => { quitter() ? aller($('serveur').value, vue) : $('serveur').value = serveur; };
   const voulu = new URLSearchParams(location.search).get('serveur');
-  await aller(r.serveurs.some(s => s.id === voulu) ? voulu : r.serveurs[0].id, 'demandes');
+  await aller(r.serveurs.some(s => s.id === voulu) ? voulu : r.serveurs[0].id, 'demandes').finally(() => charge());
   // Rien de reçu et aucun formulaire : on commence par en créer un.
   if (!Object.keys(nombres).length && vue === 'demandes' && !(await api(base() + 'formulaires')).formulaires.length) montrer('formulaires');
 }

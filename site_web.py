@@ -41,7 +41,7 @@ CSP = ("default-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.co
        "form-action 'self'; frame-ancestors 'none'")
 STATIQUES = {
     "admin.js": SITE / "admin.js", "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
-    "commun.js": SITE / "commun.js", "pages.css": SITE / "pages.css",
+    "commun.js": SITE / "commun.js", "orbe.js": SITE / "orbe.js", "pages.css": SITE / "pages.css",
     "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
     "logo.png": rendu.ECUSSON, "logo-pompiers.png": rendu.POMPIERS.ecusson, "exemple-pompiers.png": SITE / "exemple-pompiers.png", "barlow-500.woff2": POLICES / "barlow-500.woff2",
     "barlow-600.woff2": POLICES / "barlow-600.woff2",

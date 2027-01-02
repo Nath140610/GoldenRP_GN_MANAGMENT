@@ -21,5 +21,8 @@ async function api(chemin, methode = 'GET', corps) {
 }
 // Bot qui redémarre, coupure ou site trop lent : la page réessaie toute seule.
 const encore = e => e.code === 0 || e.code >= 500;
+// Écran de chargement : un texte l'affiche avec l'orbe, sans texte il disparaît.
+function charge(texte) { $('charge').hidden = !texte; if (texte) $('charge').lastElementChild.textContent = texte; }
+const REDEMARRE = "Le bot redémarre, la page va s'ouvrir toute seule…";
 const connexion = () => '/connexion?vers=' + encodeURIComponent(location.pathname.replace(/^\/demande?(?=\/|$)/i, '/demande') + location.search);
 const quand = s => new Date(s * 1000).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' });

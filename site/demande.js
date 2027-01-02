@@ -62,7 +62,7 @@ async function ouvrir() {
       el('a', { className: 'btn fort grand', href: connexion(), textContent: 'Se connecter avec Discord' })));
     if (encore(e)) {
       setTimeout(ouvrir, 3000);
-      return montrer(message('Le bot redémarre', 'La page va s\'ouvrir toute seule dans un instant.'));
+      return montrer(el('div', { className: 'chargement', role: 'status' }, orbe(), el('p', { textContent: REDEMARRE })));
     }
     montrer(message('Impossible d\'ouvrir la page', e.message, el('button', { className: 'btn', textContent: 'Réessayer', onclick: () => location.reload() })));
   }

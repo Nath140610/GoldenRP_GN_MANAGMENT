@@ -34,9 +34,12 @@ select.champ option { background: var(--carte); }
 
 /* ---- éditeur */
 .editeur { height: 100vh; overflow: hidden; display: grid; grid-template: 64px minmax(0, 1fr) / 272px minmax(0, 1fr) clamp(380px, 34vw, 640px); }
-.attente .fin, .attente #bots, body:not(.attente) #charge { display: none; }
-#charge { position: fixed; inset: 40vh 24px auto; margin: 0; text-align: center; color: var(--second); animation: charge .2s .6s backwards; }
-@keyframes charge { from { opacity: 0; } }
+.attente .fin, .attente #bots, .editeur:not(.attente) #charge { display: none; }
+#charge { position: fixed; inset: 36vh 24px auto; }
+.chargement { display: grid; justify-items: center; gap: 20px; padding: 32px 0; text-align: center; color: var(--second); animation: chargement .2s .1s backwards; }
+.chargement[hidden], .orbe[hidden] { display: none; }
+.orbe { display: block; width: 64px; height: 64px; }
+@keyframes chargement { from { opacity: 0; } }
 .attente > :not(header, #charge), .aucun > :not(header, #rien) { visibility: hidden; }
 .editeur #rien { display: none; }
 .aucun #rien { display: block; position: fixed; inset: 30vh 24px auto; text-align: center; }
@@ -126,7 +129,7 @@ main { overflow-y: auto; padding: 20px 24px 96px; }
 #discord { background: var(--panneau); border-left: 1px solid var(--filet); padding: 20px; display: flex; flex-direction: column; min-height: 0; }
 #replier, #voir { display: none; }
 #planches { flex: 1; min-height: 0; overflow-y: auto; margin: 16px 0; border-radius: 8px; transition: opacity .2s var(--courbe); }
-#planches.charge { opacity: .6; }
+#planches.charge:not(:has(.orbe)) { opacity: .6; }
 #planches img { width: 100%; display: block; margin-bottom: 8px; border-radius: 8px; }
 .envoi { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .annonces { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--filet); }
