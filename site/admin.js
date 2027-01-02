@@ -174,7 +174,7 @@ function fiche(s) {
   $('fiche').replaceChildren(el('h2', { textContent: s.nom }),
     s.pause && el('p', { className: 'alerte', textContent: 'En pause : personne ne peut modifier les équipes ni envoyer de demande.' }) || '',
     el('dl', {}, ...infos.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })))),
-    el('div', { className: 'boutons' }, el('a', { className: 'btn', textContent: 'Voir les équipes', href: `/?serveur=${s.id}${location.hash}` }),
+    el('div', { className: 'boutons' }, el('a', { className: 'btn', textContent: 'Voir les équipes', href: `/?serveur=${s.id}${quelBot && `&bot=${quelBot}`}${location.hash}` }),
       s.salon && !s.pause && bouton("Actualiser l'image", 'actualiser', 'Organigramme actualisé dans Discord'),
       s.pause ? bouton('Enlever la pause', 'reprendre', 'Le bot est de nouveau actif') : bouton('Mettre en pause', 'pause', 'Le bot est en pause sur ce serveur'),
       bouton('Retirer le bot', 'quitter', 'Le bot a quitté le serveur', 'Confirmer : le bot quitte le serveur'),
@@ -199,7 +199,7 @@ function tableau(js) {
   const valeur = colonnes[tri][1], ordre = (a, b) => { const x = valeur(a), y = valeur(b); return (x < y ? -1 : x > y ? 1 : 0) * sens; };
   t.tBodies[0].replaceChildren(...[...donnees.serveurs].sort(ordre).map(s => {
     const x = gain(s, js);
-    const ligne = el('tr', { onclick: () => { choisir(s.id); scrollTo({ top: 0 }); } }, el('td', {}, el('button', { className: 'nom-s' }, el('img', { src: s.icone || '/s/logo.png', alt: '' }), s.nom)),
+    const ligne = el('tr', { onclick: () => { choisir(s.id); scrollTo({ top: 0 }); } }, el('td', {}, el('button', { className: 'nom-s' }, el('img', { src: s.icone || donnees.bots.find(b => b.code === donnees.bot).logo, alt: '' }), s.nom)),
       ...[nombre(s.membres), x ? signe(x.n) : 'Demain', nombre(somme(s.arrivees, js)), s.equipes, nombre(somme(s.recues, js)), vu(dernierVu(s)), s.pause ? 'En pause' : s.salon ? 'Publié' : s.equipes ? 'Commencé' : 'Vide'].map(v => el('td', { textContent: v })));
     if (s.id === choisi) ligne.className = 'choisie';
     return ligne;
@@ -210,11 +210,19 @@ async function charger() {
   donnees = await api('admin');
   if (!donnees.serveurs.some(s => s.id === choisi)) choisi = '';
   $('choix').replaceChildren(el('option', { value: '', textContent: 'Tous les serveurs' }), ...donnees.serveurs.map(s => el('option', { value: s.id, textContent: s.nom })));
+  document.body.dataset.bot = donnees.bot;
+  $('bots').replaceChildren(...donnees.bots.map(b => {
+    const n = el('button', { className: 'onglet', title: b.souci || b.nom, disabled: !b.pret,
+      onclick: () => { if (b.code !== donnees.bot) location.href = '/admin' + (b.code === 'gendarmerie' ? '' : `?bot=${b.code}`) + location.hash; } },
+      el('img', { src: b.logo, alt: '' }), el('span', { textContent: b.nom }));
+    n.setAttribute('aria-pressed', b.code === donnees.bot);
+    return n;
+  }));
   $('page').hidden = false; bannis(); dessiner();
 }
 $('choix').onchange = () => choisir($('choix').value);
 $('periodes').append(...Object.entries(PERIODES).map(([v, t]) => el('button', { value: v, textContent: t, onclick: () => { periode = v; dessiner(); } })));
-$('equipes').href = '/' + location.hash;
+$('equipes').href = '/' + (quelBot && `?bot=${quelBot}`) + location.hash;
 addEventListener('scroll', () => { $('bulle').hidden = true; }, { passive: true });
 let largeur = innerWidth, minuteur;
 addEventListener('resize', () => { if (innerWidth !== largeur && donnees) { largeur = innerWidth; clearTimeout(minuteur); minuteur = setTimeout(dessiner, 120); } });

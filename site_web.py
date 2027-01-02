@@ -7,6 +7,7 @@ sur 127.0.0.1 et demande une clé tirée au hasard à chaque lancement.
 """
 import asyncio
 import base64
+import contextvars
 import hashlib
 import hmac
 import json
@@ -28,6 +29,7 @@ import grades
 import insignes
 import papiers
 import rendu
+import services
 
 DOSSIER = Path(__file__).parent
 SITE, POLICES = DOSSIER / "site", DOSSIER / "polices"
@@ -41,9 +43,14 @@ STATIQUES = {
     "admin.js": SITE / "admin.js", "demande.js": SITE / "demande.js", "formulaires.js": SITE / "formulaires.js",
     "commun.js": SITE / "commun.js", "pages.css": SITE / "pages.css",
     "app.js": SITE / "app.js", "style.css": SITE / "style.css", "exemple.png": SITE / "exemple.png",
-    "logo.png": rendu.ECUSSON, "barlow-500.woff2": POLICES / "barlow-500.woff2",
+    "logo.png": rendu.ECUSSON, "logo-pompiers.png": rendu.POMPIERS.ecusson, "exemple-pompiers.png": SITE / "exemple-pompiers.png", "barlow-500.woff2": POLICES / "barlow-500.woff2",
     "barlow-600.woff2": POLICES / "barlow-600.woff2",
 }
+
+# Le bot visé par la requête en cours : chaque requête a son propre contexte.
+MOTEUR = contextvars.ContextVar("moteur")
+# Ce que seuls les services complets proposent.
+PAPIERS = re.compile(r"/(formulaires|demandes|rapport|mandat)(/|$)")
 
 
 def en_base64(octets):
@@ -51,10 +58,15 @@ def en_base64(octets):
 
 
 class Site:
-    """`moteur` est le bot : guilds, get_guild, base, programmer, publier, planches, etc."""
+    """Un seul site pour tous les bots.
+
+    `principal` est le bot de gendarmerie, qui sert aussi à se connecter. `moteur` est celui que
+    la page a choisi : guilds, get_guild, base, programmer, publier, planches, etc."""
 
     def __init__(self, moteur):
-        self.moteur = moteur
+        self.moteurs = {}
+        self.soucis = {}  # pourquoi un bot ne démarre pas, montré au propriétaire
+        self.brancher(moteur)
         self.secret = os.environ.get("DISCORD_CLIENT_SECRET", "").strip()
         self.en_ligne = bool(self.secret)
         self.port = int(os.environ.get("PORT") or 8420)
@@ -63,7 +75,26 @@ class Site:
                     or f"http://localhost:{self.port}").rstrip("/")
         self.signature = hashlib.sha256(b"session:" + self.secret.encode()).digest()
         self.dessins = asyncio.Semaphore(2)
-        self.fixe = None
+        self.fixe = {}
+
+    def brancher(self, bot):
+        bot.site = self
+        self.moteurs[bot.service.code] = bot
+        return bot
+
+    @property
+    def principal(self):
+        return self.moteurs["gendarmerie"]
+
+    @property
+    def moteur(self):
+        return MOTEUR.get(None) or self.principal
+
+    def adresse_de(self, service):
+        if service is services.GENDARMERIE:
+            return self.adresse
+        base, diese, cle = self.adresse.partition("#")
+        return f"{base.rstrip('/')}/?bot={service.code}{diese}{cle}"
 
     @property
     def adresse(self):
@@ -100,7 +131,7 @@ class Site:
             web.get("/s/{fichier}", self.statique),
             web.get("/connexion", self.connexion), web.get("/retour", self.retour),
             web.post("/api/deconnexion", self.deconnexion),
-            web.get("/api/etat", self.etat),
+            web.get("/api/etat", self.etat), web.get("/api/bots", self.lister_bots),
             web.post("/api/insigne", self.essai_insigne),
             web.put("/api/serveurs/{id}", self.enregistrer),
             web.put("/api/serveurs/{id}/insignes", self.enregistrer_persos),
@@ -131,6 +162,7 @@ class Site:
     async def garde(self, request, handler):
         if not self.en_ligne and request.host != f"127.0.0.1:{self.port}":
             raise web.HTTPForbidden()
+        MOTEUR.set(self.moteurs.get(request.headers.get("X-Bot", "")) or self.principal)
         if request.path.startswith("/api/"):
             request["uid"] = self.identite(request)
             if request["uid"] is None:
@@ -139,6 +171,8 @@ class Site:
             if request.method != "GET" and request.headers.get("X-Demande") != "1":
                 raise web.HTTPForbidden()
         try:
+            if PAPIERS.search(request.path) and not self.moteur.service.complet:
+                raise ValueError("Ce bot ne gère que les équipes pour le moment")
             reponse = await handler(request)
         except ValueError as e:
             reponse = web.json_response({"erreur": str(e)}, status=400)
@@ -154,10 +188,10 @@ class Site:
 
     async def noter_visite(self, uid):
         """Seulement pour ceux qui gèrent un serveur, pas pour un membre qui remplit un formulaire."""
-        if not uid or not any(self.autorise(g, uid) for g in self.moteur.guilds):
+        if not uid or not any(self.autorise(g, uid) for b in self.moteurs.values() for g in b.guilds):
             return
         try:
-            await self.moteur.base.visiter(uid)
+            await self.principal.base.visiter(uid)
         except Exception as e:  # une panne de statistiques ne doit pas bloquer le site
             print(f"Visite non enregistrée : {type(e).__name__} {e}")
 
@@ -189,7 +223,7 @@ class Site:
 
     def proprietaire(self, uid):
         """Le compte Discord qui possède l'application du bot, tel que Discord l'indique."""
-        app = self.moteur.application
+        app = self.principal.application
         if not self.en_ligne or not app:
             return False
         return uid == (app.team.owner_id if app.team else app.owner.id)
@@ -206,11 +240,11 @@ class Site:
             raise web.HTTPFound("/")
         etat = secrets.token_urlsafe(24)
         reponse = web.HTTPFound("https://discord.com/oauth2/authorize?" + urlencode({
-            "client_id": self.moteur.application_id, "response_type": "code", "scope": "identify",
+            "client_id": self.principal.application_id, "response_type": "code", "scope": "identify",
             "redirect_uri": self.url + "/retour", "state": etat, "prompt": "none"}))
         # Après la connexion, on revient à la page demandée, si c'est bien une des nôtres.
         vers = requete.query.get("vers", "")
-        if not re.fullmatch(r"/demande(/\d{1,21}/[a-z0-9]{1,32})?|/rapport/\d{1,21}|/admin|/formulaires(\?serveur=\d{1,21})?", vers):
+        if not re.fullmatch(r"/\?bot=[a-z]{1,20}|/demande(/\d{1,21}/[a-z0-9]{1,32})?|/rapport/\d{1,21}|/admin|/formulaires(\?serveur=\d{1,21})?", vers):
             vers = "/"
         self.cookie(reponse, "etat", self.signer({"etat": etat, "vers": vers, "fin": time.time() + 600}), 600)
         return reponse
@@ -230,7 +264,7 @@ class Site:
                 async with s.post(DISCORD + "/oauth2/token", data={
                         "grant_type": "authorization_code", "code": code,
                         "redirect_uri": self.url + "/retour"},
-                        auth=aiohttp.BasicAuth(str(self.moteur.application_id), self.secret)) as r:
+                        auth=aiohttp.BasicAuth(str(self.principal.application_id), self.secret)) as r:
                     r.raise_for_status()
                     acces = (await r.json())["access_token"]
                 async with s.get(DISCORD + "/users/@me",
@@ -253,10 +287,20 @@ class Site:
     # ------------------------------------------------------------ pages
 
     async def sante(self, _):
-        return web.json_response({"bot": self.moteur.is_ready()})
+        return web.json_response({"bot": self.principal.is_ready(), **{
+            c: b.is_ready() for c, b in self.moteurs.items() if b is not self.principal}})
 
     async def accueil(self, requete):
         connecte = not self.en_ligne or self.identite(requete) is not None
+        if not connecte and requete.query.get("bot") == "pompiers":
+            page = (SITE / "connexion.html").read_text(encoding="utf-8")
+            for avant, apres in (('href="/connexion"', 'href="/connexion?vers=/%3Fbot%3Dpompiers"'),
+                                 ('class="connexion"', 'class="connexion pompiers"'), ('alt="GN"', 'alt="SP"'),
+                                 ("/s/logo.png", "/s/logo-pompiers.png"), ("/s/exemple.png", "/s/exemple-pompiers.png"),
+                                 ("Effectifs de gendarmerie", "Effectifs de pompiers"),
+                                 ("de ta gendarmerie", "de ta caserne")):
+                page = page.replace(avant, apres)
+            return web.Response(text=page, content_type="text/html")
         return web.FileResponse(SITE / ("index.html" if connecte else "connexion.html"))
 
     async def page_staff(self, requete):
@@ -305,30 +349,56 @@ class Site:
 
     def bibliotheque(self):
         """Tout ce qui ne change pas : insignes fournis et vignettes des emblèmes."""
-        if not self.fixe:
-            self.fixe = {
+        s = self.moteur.service
+        if s.code not in self.fixe:
+            self.fixe[s.code] = {
                 "vignettes": {c: {"nom": n, "famille": f, "modele": m, "image": insignes.en_png(m)}
-                              for c, (n, f, m) in insignes.BIBLIOTHEQUE.items()},
+                              for c, (n, f, m) in insignes.COLLECTIONS[s.code][0].items()},
                 "formes": insignes.FORMES, "galons": insignes.GALONS,
                 "emblemes": {c: {"nom": n, "image": insignes.en_png(insignes.modele(embleme=c), 96)}
-                             for c, n in insignes.EMBLEMES.items()}}
-        return self.fixe
+                             for c, n in insignes.EMBLEMES.items()},
+                "embleme": s.embleme, "defaut": s.defaut, "exemple": s.exemple}
+        return self.fixe[s.code]
 
-    @staticmethod
-    def codes(c):
+    def codes(self, c):
+        service = self.moteur.service.code
         connus = {"p:" + p["id"] for p in c.get("persos", [])}
         res = {}
         for e in c.get("equipes", []):
             code = e["insigne"]
-            valable = code in insignes.BIBLIOTHEQUE or code in connus
-            res[e["id"]] = code if valable else insignes.deduire(e["nom"])
+            valable = code in insignes.COLLECTIONS[service][0] or code in connus
+            res[e["id"]] = code if valable else insignes.deduire(e["nom"], service)
         return res
 
     @staticmethod
     def persos(c):
         return [{**p, "image": insignes.en_png(p["modele"])} for p in c.get("persos", [])]
 
+    def bots(self, uid):
+        """Les bots qu'on peut ajouter, et les serveurs de cette personne où chacun est déjà."""
+        res, admin = [], self.admin(uid)
+        for s in services.SERVICES.values():
+            b = self.moteurs.get(s.code)
+            pret = bool(b and b.is_ready())
+            if not pret and not admin:  # un bot pas encore allumé ne regarde que son propriétaire
+                continue
+            souci = None if pret else self.soucis.get(s.code) or (
+                "Le bot démarre" if b else f"Il manque {s.variable} dans Render")
+            res.append({
+                "code": s.code, "nom": s.nom, "logo": "/s/" + s.logo, "complet": s.complet, "pret": pret,
+                "souci": souci, "invitation": b.invitation if pret else None,
+                "serveurs": [{"id": str(g.id), "nom": g.name}
+                             for g in sorted(b.guilds, key=lambda g: g.name.lower())
+                             if self.autorise(g, uid) and not b.ban(g.id)] if pret else []})
+        return res
+
+    async def lister_bots(self, requete):
+        return web.json_response({"bots": self.bots(requete["uid"])})
+
     async def etat(self, requete):
+        souci = self.soucis.get(self.moteur.service.code)
+        if souci and not self.moteur.is_ready():
+            raise ValueError(souci if self.admin(requete["uid"]) else "Ce bot est arrêté pour le moment")
         if not self.moteur.is_ready():
             return web.json_response({"erreur": "Le bot démarre"}, status=503)
         serveurs, proprio = [], self.proprietaire(requete["uid"])
@@ -344,7 +414,7 @@ class Site:
                 "id": str(g.id), "nom": g.name, "lecture": lecture,
                 "pause": self.moteur.en_pause(g),
                 # Proposé une seule fois : dès que le gérant a répondu, on ne redemande plus.
-                "ordre": not c.get("ordre_vu") and grades.a_ranger(c.get("equipes", [])),
+                "ordre": not c.get("ordre_vu") and grades.a_ranger(c.get("equipes", []), self.moteur.service.code),
                 "modif": self.derniere(g, c) if proprio else None,
                 "icone": g.icon.replace(size=128, static_format="png").url if g.icon else None,
                 "titre": c.get("titre", ""),
@@ -365,6 +435,7 @@ class Site:
         fixe = await asyncio.to_thread(self.bibliotheque)
         return web.json_response({"serveurs": serveurs, "bannis": bannis, "max": equipes.MAX_EQUIPES,
                                   "admin": self.admin(requete["uid"]),
+                                  "bot": self.moteur.service.code, "bots": self.bots(requete["uid"]),
                                   "en_ligne": self.en_ligne, "invitation": self.moteur.invitation,
                                   **fixe})
 
@@ -382,7 +453,7 @@ class Site:
 
     async def enregistrer(self, requete):
         guild, corps = self.serveur(requete), await self.corps(requete)
-        liste = equipes.valider(corps.get("equipes"))
+        liste = equipes.valider(corps.get("equipes"), self.moteur.service.code)
         c = self.moteur.base.conf(guild.id)
         c["equipes"] = liste
         c["titre"] = " ".join(str(corps.get("titre") or "").split())[:60]
@@ -396,13 +467,13 @@ class Site:
         """L'ordre proposé, du grade le plus fort au moins fort. Rien n'est modifié."""
         guild = self.serveur(requete, lecture=True)
         c = self.moteur.base.conf(guild.id)
-        liste = c.get("equipes", [])
+        liste, service = c.get("equipes", []), self.moteur.service.code
         avant = {e["id"]: i for i, (e, _) in enumerate(equipes.ranger(liste), 1)}
         return web.json_response({
-            "a_ranger": grades.a_ranger(liste), "copie": bool(c.get("ordre_avant")),
+            "a_ranger": grades.a_ranger(liste, service), "copie": bool(c.get("ordre_avant")),
             "equipes": [{"id": e["id"], "nom": e["nom"], "niveau": p, "avant": avant[e["id"]],
-                         "connu": grades.rang(e["nom"]) is not None}
-                        for e, p in equipes.ranger(grades.ordonner(liste))]})
+                         "connu": grades.rang(e["nom"], service) is not None}
+                        for e, p in equipes.ranger(grades.ordonner(liste, service))]})
 
     async def changer_ordre(self, requete):
         guild, choix = self.serveur(requete), (await self.corps(requete)).get("choix")
@@ -410,7 +481,7 @@ class Site:
         liste = c.get("equipes", [])
         if choix == "ranger":
             c["ordre_avant"] = grades.ids(liste)  # le double, pour pouvoir revenir en arrière
-            c["equipes"] = grades.ordonner(liste)
+            c["equipes"] = grades.ordonner(liste, self.moteur.service.code)
         elif choix == "revenir":
             if not c.get("ordre_avant"):
                 raise ValueError("Aucun ordre d'avant à remettre")
@@ -719,6 +790,8 @@ class Site:
         mesures, (statuts, recues), visites = await asyncio.gather(
             base.mesures(JOURS), base.bilan_demandes(JOURS),
             base.visites({m.id for l in gerants.values() for m in l}, JOURS))
+        if not self.moteur.service.complet:  # ces demandes appartiennent à l'autre bot
+            statuts, recues = {}, {}
         serveurs = []
         for g in self.moteur.guilds:
             if self.moteur.ban(g.id):
@@ -752,7 +825,8 @@ class Site:
         bannis = [{"id": i, **{k: c["ban"][k] for k in ("nom", "raison", "le")}}
                   for i, c in base.donnees.items() if c.get("ban")]
         return web.json_response({"serveurs": serveurs, "bannis": sorted(bannis, key=lambda b: -b["le"]),
-                                  "jour": datetime.now(timezone.utc).date().isoformat()})
+                                  "jour": datetime.now(timezone.utc).date().isoformat(),
+                                  "bot": self.moteur.service.code, "bots": self.bots(requete["uid"])})
 
     @staticmethod
     def gerants(guild, c, membres, visites):

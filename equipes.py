@@ -52,7 +52,7 @@ def promotions(avant, liste):
     return sorted(res, key=lambda r: rang[r[2]["id"]])
 
 
-def valider(brut):
+def valider(brut, service="gendarmerie"):
     """Vérifie les équipes envoyées par le site. Lève ValueError avec un message lisible."""
     if not isinstance(brut, list):
         raise ValueError("Format inattendu")
@@ -68,7 +68,7 @@ def valider(brut):
             raise ValueError("Identifiant d'équipe invalide")
         if parent is not None and not isinstance(parent, str):
             raise ValueError("Équipe parente introuvable")
-        if not isinstance(insigne, str) or insigne and insigne not in insignes.BIBLIOTHEQUE \
+        if not isinstance(insigne, str) or insigne and insigne not in insignes.COLLECTIONS[service][0] \
                 and not re.fullmatch("p:" + IDENT, insigne):
             raise ValueError("Insigne inconnu")
         if not isinstance(membres, list) or len(membres) > 1000 or not all(

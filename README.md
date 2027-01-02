@@ -57,6 +57,19 @@ qui ont la permission « Gérer le serveur » peuvent modifier un serveur. Le pr
   son tableau de bord.
 - Ne lance pas le bot sur ton PC et sur Render en même temps : il répondrait deux fois.
 
+## Le bot des pompiers
+
+Un deuxième bot, sur le même site et le même Render. Il gère les équipes, avec ses grades, ses insignes et ses
+couleurs ; pas encore les formulaires, rapports et mandats.
+
+1. Portail Discord : crée une application, puis onglet **Bot**, active **Server Members Intent** et copie le token.
+2. Render, **Environment** : ajoute `DISCORD_TOKEN_POMPIERS` avec ce token.
+
+Rien d'autre à remplir : l'identifiant de l'application est lu tout seul, et la connexion au site passe par le bot
+de gendarmerie. Sur le site, le **+** en haut ajoute un bot au serveur affiché ou à un autre. Les deux bots peuvent
+être sur le même serveur : leurs équipes restent séparées. Dans Discord, ses commandes sont `/pompiers configurer` et
+`/pompiers publier`. Si son token manque ou est refusé, le bot de gendarmerie continue normalement.
+
 ## Lancer sur un PC
 
 Double-clique sur `Lancer.bat`. Le token est demandé la première fois et gardé dans `.env`, qui n'est

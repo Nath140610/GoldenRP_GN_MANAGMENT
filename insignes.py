@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 POLICES = Path(__file__).parent / "polices"
 FORMES = {"rect": "Rectangle", "ecu": "Écu", "rond": "Rond", "hexa": "Hexagone"}
 GALONS = {"aucun": "Aucun", "barre": "Galons", "panache": "Galons alternés",
-          "chevron": "Chevrons", "etoile": "Étoiles"}
+          "chevron": "Chevrons", "etoile": "Étoiles", "bicolore": "Galons argent et or"}
 EMBLEMES = {
     "aucun": "Aucun", "grenade": "Grenade", "bouclier": "Bouclier", "viseur": "Viseur",
     "parachute": "Parachute", "ailes": "Ailes", "helico": "Hélicoptère", "drone": "Drone",
@@ -25,8 +25,10 @@ EMBLEMES = {
     "montagne": "Montagne", "patte": "Patte", "loupe": "Loupe", "empreinte": "Empreinte",
     "menottes": "Menottes", "balance": "Balance", "croix": "Croix", "radio": "Radio",
     "eclair": "Éclair", "outil": "Clé", "livre": "Livre", "laurier": "Laurier",
+    "flamme": "Flamme", "casque": "Casque", "camion": "Camion", "echelle": "Échelle",
+    "goutte": "Goutte", "sapin": "Sapin", "flacon": "Flacon", "mousqueton": "Mousqueton",
 }
-FOND, FIL = "#22314f", "#e8edf4"
+FOND, FIL, OR = "#22314f", "#e8edf4", "#e6c25c"
 MAX_PERSOS, MAX_IMAGE = 40, 400_000
 
 
@@ -106,25 +108,90 @@ REGLES = [  # du plus précis au plus général
 ]
 
 
-def deduire(nom):
+# ---------------------------------------------------------------- pompiers
+
+def _sp(galon="aucun", nombre=1, embleme="aucun", texte="", forme="rect", fond="#1b2232", fil=FIL):
+    return modele(galon, nombre, embleme, texte, forme, fond, fil)
+
+
+LAINE, FEU, FLUO = "#ee3b43", "#a81820", "#e2ea28"
+BIBLIOTHEQUE_SP = {
+    "sp-controleur": ("Contrôleur général", "Officiers", _sp("etoile", 2)),
+    "sp-colonel": ("Colonel", "Officiers", _sp("barre", 5)),
+    "sp-ltcolonel": ("Lieutenant-colonel", "Officiers", _sp("bicolore", 5)),
+    "sp-commandant": ("Commandant", "Officiers", _sp("barre", 4)),
+    "sp-capitaine": ("Capitaine", "Officiers", _sp("barre", 3)),
+    "sp-lieutenant": ("Lieutenant", "Officiers", _sp("barre", 2)),
+    "sp-adjudantchef": ("Adjudant-chef", "Sous-officiers", _sp("barre", 1, fil=OR)),
+    "sp-adjudant": ("Adjudant", "Sous-officiers", _sp("panache", 1)),
+    "sp-sergentchef": ("Sergent-chef", "Sous-officiers", _sp("chevron", 2)),
+    "sp-sergent": ("Sergent", "Sous-officiers", _sp("chevron", 1)),
+    "sp-caporalchef": ("Caporal-chef", "Équipiers", _sp("chevron", 3, fil=LAINE)),
+    "sp-caporal": ("Caporal", "Équipiers", _sp("chevron", 2, fil=LAINE)),
+    "sp-sapeur": ("Sapeur", "Équipiers", _sp("chevron", 1, fil=LAINE)),
+    "sp-recrue": ("Recrue", "Équipiers", _sp(texte="RECRUE")),
+    "sp-jsp": ("Jeunes sapeurs-pompiers", "Équipiers", _sp(texte="JSP")),
+    "sp-caserne": ("Caserne", "Unités", _sp(embleme="casque", forme="ecu")),
+    "sp-incendie": ("Incendie", "Unités", _sp(embleme="flamme", forme="ecu", fil=FLUO)),
+    "sp-engins": ("Engins", "Unités", _sp(embleme="camion", forme="ecu", fond=FEU, fil="#ffffff")),
+    "sp-echelle": ("Échelle", "Unités", _sp(embleme="echelle", forme="ecu")),
+    "sp-secours": ("Secours aux personnes", "Unités", _sp(embleme="croix", forme="rond", fond=FEU, fil="#ffffff")),
+    "sp-foret": ("Feux de forêt", "Unités", _sp(embleme="sapin", forme="ecu", fond="#2f4a38")),
+    "sp-plongeurs": ("Plongeurs", "Spécialités", _sp(embleme="goutte", forme="rond", fond="#123a5e")),
+    "sp-chimie": ("Risque chimique", "Spécialités", _sp(embleme="flacon", forme="hexa", fil=FLUO)),
+    "sp-grimp": ("Milieu périlleux", "Spécialités", _sp(embleme="mousqueton", forme="hexa")),
+    "sp-cyno": ("Cynophile", "Spécialités", _sp(embleme="patte", forme="ecu")),
+    "sp-helico": ("Hélicoptère", "Spécialités", _sp(embleme="helico", forme="rond")),
+    "sp-appels": ("Centre d'appels", "Spécialités", _sp(embleme="radio", forme="hexa")),
+    "sp-atelier": ("Atelier", "Spécialités", _sp(embleme="outil", forme="hexa")),
+    "sp-formation": ("Formation", "Spécialités", _sp(embleme="livre", forme="hexa")),
+    "sp-honneur": ("Honneur", "Spécialités", _sp(embleme="laurier", forme="rond", fil=OR)),
+}
+REGLES_SP = [  # du plus précis au plus général
+    ("controleur general|controleur|general|directeur", "sp-controleur"),
+    ("lieutenant colonel", "sp-ltcolonel"), ("colonel", "sp-colonel"), ("commandant", "sp-commandant"),
+    ("capitaine", "sp-capitaine"), ("lieutenants?", "sp-lieutenant"),
+    ("adjudants? chefs?", "sp-adjudantchef"), ("adjudants?", "sp-adjudant"),
+    ("sergents? chefs?", "sp-sergentchef"), ("sergents?", "sp-sergent"),
+    ("caporal chef|caporaux chefs?", "sp-caporalchef"), ("caporal|caporaux", "sp-caporal"),
+    ("jsp|jeunes?", "sp-jsp"), ("recrues?|stagiaires?|eleves?|essai|apprenants?", "sp-recrue"),
+    ("grimp|perilleux|montagne|smpm", "sp-grimp"), ("plongeurs?|plongee|nautique|sav|aquatique", "sp-plongeurs"),
+    ("chimiques?|radiologiques?|rch|rad|nrbc", "sp-chimie"), ("forets?|fdf|ccf", "sp-foret"),
+    ("cyno|cynophiles?|maitre chien", "sp-cyno"), ("helico|helicopteres?|dragon", "sp-helico"),
+    ("echelles?|epa|epc|bea", "sp-echelle"),
+    ("vsav|ambulances?|ambulanciers?|secours|secouristes?|medical|medecins?|infirmiers?|sante|sssm|ssuap|suap|samu",
+     "sp-secours"),
+    ("codis|cta|appels|radio|transmissions?|dispatch|operateurs?|stationnaires?", "sp-appels"),
+    ("atelier|mecaniciens?|logistique", "sp-atelier"), ("formation|formateurs?|instructeurs?|ecole", "sp-formation"),
+    ("fpt|engins?|conducteurs?|vehicules?|camions?", "sp-engins"), ("incendie|feux?|binomes?|attaque", "sp-incendie"),
+    ("sapeurs?|pompiers?|equipiers?", "sp-sapeur"),
+]
+# Par service : la bibliothèque, les règles qui devinent l'insigne, et celui pris à défaut.
+COLLECTIONS = {"gendarmerie": (BIBLIOTHEQUE, REGLES, "grenade1"),
+               "pompiers": (BIBLIOTHEQUE_SP, REGLES_SP, "sp-caserne")}
+
+
+def deduire(nom, service="gendarmerie"):
     """Choisit un insigne d'après le nom de l'équipe."""
+    _, regles, defaut = COLLECTIONS[service]
     n = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", nom).lower())
     n = "".join(c for c in n if not unicodedata.combining(c))
     n = " " + re.sub(r"[^a-z0-9]+", " ", n).strip() + " "
-    for motif, code in REGLES:
+    for motif, code in regles:
         if re.search(rf" (?:{motif}) ", n):
             return code
-    return "grenade1"
+    return defaut
 
 
-def trouver(code, nom, persos=()):
+def trouver(code, nom, persos=(), service="gendarmerie"):
     """Modèle à dessiner pour une équipe : son insigne, ou celui déduit de son nom."""
     if code.startswith("p:"):
         for p in persos:
             if p["id"] == code[2:]:
                 return p["modele"]
         code = ""
-    return BIBLIOTHEQUE[code if code in BIBLIOTHEQUE else deduire(nom)][2]
+    biblio = COLLECTIONS[service][0]
+    return biblio[code if code in biblio else deduire(nom, service)][2]
 
 
 # ---------------------------------------------------------------- vérification
@@ -367,6 +434,51 @@ def embleme(c, nom):
                     c.ovale(50 + s * r * math.cos(a), 44 + r * math.sin(a), 9.5, 4.4,
                             s * (math.degrees(a) - 90 + bias))
 
+    elif nom == "flamme":
+        c.poly(*contour(
+            "M50 98C26 98 12 82 12 62C12 46 22 38 28 24C34 30 36 36 36 42C46 34 52 20 48 2C68 12 78 28 76 44"
+            "C80 42 82 38 82 32C88 42 90 52 90 62C90 82 74 98 50 98Z"))
+        c.poly(*contour("M51 88C40 88 33 81 33 72C33 62 42 58 46 46C58 54 69 62 69 73C69 82 62 88 51 88Z"), vide=True)
+    elif nom == "casque":
+        c.poly(*contour("M10 62C10 32 28 14 50 14C72 14 90 32 90 62C90 64 90 66 90 68C70 68 30 68 10 68C10 66 10 64 10 62Z"))
+        c.poly((42, 6), (58, 6), (60, 42), (40, 42))
+        c.trait((36, 20), (38, 46), (62, 46), (64, 20), ep=4, vide=True, bouts=False)
+        c.poly(*contour("M18 74C40 74 60 74 82 74C82 88 72 94 50 94C28 94 18 88 18 74Z"))
+    elif nom == "echelle":
+        for s in (-16, 16):
+            c.trait((62 + s, 6), (38 + s, 94), ep=8)
+        for k in range(5):
+            y = 18 + k * 16
+            x = 62 - (y - 6) * 24 / 88
+            c.trait((x - 16, y), (x + 16, y), ep=7, bouts=False)
+    elif nom == "goutte":
+        c.poly(*contour("M50 4C60 24 82 44 82 64C82 84 68 96 50 96C32 96 18 84 18 64C18 44 40 24 50 4Z"))
+        c.d.arc([v for q in c.p([(32, 46), (68, 82)]) for v in q], 20, 85, fill=0, width=max(1, int(6 * c.s)))
+    elif nom == "sapin":
+        c.poly((50, 4), (72, 34), (62, 34), (82, 60), (70, 60), (92, 84), (8, 84), (30, 60), (18, 60), (38, 34), (28, 34))
+        c.poly((43, 84), (57, 84), (57, 97), (43, 97))
+    elif nom == "camion":
+        c.poly((4, 36), (60, 36), (60, 72), (4, 72))
+        c.poly((63, 36), (82, 36), (96, 54), (96, 72), (63, 72))
+        c.poly((70, 42), (79, 42), (87, 54), (70, 54), vide=True)
+        c.trait((8, 27), (58, 27), ep=5)
+        c.trait((8, 17), (58, 17), ep=5)
+        for x in (12, 24, 36, 48):
+            c.trait((x + 2, 17), (x + 2, 27), ep=4, bouts=False)
+        for x in (22, 78):
+            c.disque(x, 73, 14, vide=True)
+            c.disque(x, 73, 10)
+    elif nom == "flacon":
+        c.poly((38, 8), (62, 8), (62, 40), (88, 86), (82, 94), (18, 94), (12, 86), (38, 40))
+        c.poly((45, 15), (55, 15), (55, 42), (65, 60), (35, 60), (45, 42), vide=True)
+        c.trait((32, 8), (68, 8), ep=7)
+    elif nom == "mousqueton":
+        c.trait((34, 20), (34, 74), ep=10)
+        c.arc(50, 74, 16, 0, 180, 10)
+        c.arc(50, 24, 16, 180, 360, 10)
+        c.trait((66, 24), (66, 34), ep=10)
+        c.trait((66, 48), (66, 74), ep=10)
+
 
 def etoile(c, cx, cy, r):
     c.poly(*[(cx + (r if k % 2 == 0 else r * .42) * math.sin(k * math.pi / 5),
@@ -374,7 +486,7 @@ def etoile(c, cx, cy, r):
 
 
 def hauteur_galon(genre, n, petit):
-    if genre in ("barre", "panache"):
+    if genre in ("barre", "panache", "bicolore", "pairs"):
         ep, vide = (9, 6) if petit else (12, 8)
         return n * ep + (n - 1) * vide
     if genre == "chevron":
@@ -388,9 +500,11 @@ def galon(c, genre, n, cy, petit, larg):
     """Trace le grade centré en hauteur sur cy, dans la largeur donnée."""
     h = hauteur_galon(genre, n, petit)
     haut, g, dr = cy - h / 2, 50 - larg / 2, 50 + larg / 2
-    if genre in ("barre", "panache"):
+    if genre in ("barre", "panache", "bicolore", "pairs"):
         ep, vide = (9, 6) if petit else (12, 8)
         for i in range(n):
+            if genre == "pairs" and not i % 2:  # seulement les galons or d'un grade bicolore
+                continue
             y = haut + i * (ep + vide)
             c.poly((g, y), (dr, y), (dr, y + ep), (g, y + ep))
             if genre == "panache" and (i % 2 or n == 1):
@@ -469,7 +583,7 @@ def _dessiner(texte_modele, taille):
     img.paste(melange(fond, (0, 0, 0), .28) + (255,), (0, 0), patch(1.6))
     img.paste(fond + (255,), (0, 0), patch(2.8))
 
-    masque = Image.new("L", (T, T), 0)
+    masque, dore = Image.new("L", (T, T), 0), None
     haut, bas, larg = {"rect": (17, 83, 68), "rond": (18, 82, 60), "hexa": (19, 81, 58),
                        "ecu": (15, 76, 62)}[m["forme"]]
     a_emb, a_gal = m["embleme"] != "aucun", m["galon"] != "aucun"
@@ -489,7 +603,12 @@ def _dessiner(texte_modele, taille):
         y += (h_emb + 5) * k
     if a_gal:
         c = Crayon(ImageDraw.Draw(masque), (50 - 50 * k) * u, (y + h_gal * k / 2 - 50 * k) * u, T * k)
-        galon(c, m["galon"], m["nombre"], 50, not seul, larg / k * (1 if seul else .8))
+        place = larg / k * (1 if seul else .8)
+        galon(c, m["galon"], m["nombre"], 50, not seul, place)
+        if m["galon"] == "bicolore":
+            dore = Image.new("L", (T, T), 0)
+            c.d = ImageDraw.Draw(dore)
+            galon(c, "pairs", m["nombre"], 50, not seul, place)
         y += (h_gal + 5) * k
     if m["texte"]:
         t, place = h_txt * k * 1.25, larg * u * (.72 if m["forme"] == "ecu" and not seul else 1.05)
@@ -504,6 +623,8 @@ def _dessiner(texte_modele, taille):
     ombre.paste(masque, (0, int(1.3 * u)))
     img.paste(melange(fond, (0, 0, 0), .45) + (255,), (0, 0), ombre)
     img.paste(fil + (255,), (0, 0), masque)
+    if dore:
+        img.paste(couleur(OR) + (255,), (0, 0), dore)
     return img.resize((taille, taille), Image.LANCZOS)
 
 

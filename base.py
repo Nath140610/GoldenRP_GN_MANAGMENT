@@ -1,6 +1,7 @@
 """Stockage des serveurs : Supabase (ou tout autre Postgres) si DATABASE_URL est défini,
 sinon un simple fichier donnees.json pour essayer sur son PC."""
 import asyncio
+import copy
 import json
 import os
 import time
@@ -18,6 +19,11 @@ PAUSE_VISITE = 30 * 60  # au-delà, revenir sur le site compte comme une nouvell
 CREATION = """
 create schema if not exists hierarchie_gn;
 create table if not exists hierarchie_gn.serveurs (
+    id bigint primary key,
+    donnees jsonb not null,
+    maj timestamptz not null default now()
+);
+create table if not exists hierarchie_gn.serveurs_pompiers (
     id bigint primary key,
     donnees jsonb not null,
     maj timestamptz not null default now()
@@ -74,6 +80,7 @@ class Base:
         self.verrou_visites = asyncio.Lock()
         self.pool = None
         self.verrou = asyncio.Lock()
+        self.table, self.fichier = "serveurs", None
 
     async def ouvrir(self):
         if not self.url:
@@ -95,8 +102,22 @@ class Base:
             await self.pool.execute(CREATION)
         except asyncpg.InvalidPasswordError:
             raise SystemExit("Supabase refuse le mot de passe : vérifie DATABASE_PASSWORD.")
-        lignes = await self.pool.fetch("select id, donnees from hierarchie_gn.serveurs")
+        await self.charger()
+
+    async def charger(self):
+        lignes = await self.sql(f"select id, donnees from hierarchie_gn.{self.table}")
         self.donnees = {str(l["id"]): json.loads(l["donnees"]) for l in lignes}
+
+    async def annexe(self, table):
+        """Les réglages d'un autre bot : même connexion, mais une table ou un fichier à part."""
+        autre = copy.copy(self)
+        autre.table, autre.fichier = table, FICHIER.with_name(f"{FICHIER.stem}-{table}.json")
+        autre.donnees, autre.verrou = {}, asyncio.Lock()
+        if self.pool:
+            await autre.charger()
+        elif autre.fichier.exists():
+            autre.donnees = json.loads(autre.fichier.read_text(encoding="utf-8"))
+        return autre
 
     async def fermer(self):
         if self.pool:
@@ -109,10 +130,10 @@ class Base:
         async with self.verrou:  # les écritures gardent leur ordre
             texte = json.dumps(self.conf(guild_id), ensure_ascii=False)
             if not self.pool:
-                self.ecrire(FICHIER, self.donnees)
+                self.ecrire(self.fichier or FICHIER, self.donnees)
                 return
             await self.sql(
-                "insert into hierarchie_gn.serveurs (id, donnees) values ($1, $2::jsonb) "
+                f"insert into hierarchie_gn.{self.table} (id, donnees) values ($1, $2::jsonb) "
                 "on conflict (id) do update set donnees = excluded.donnees, maj = now()",
                 int(guild_id), texte)
 

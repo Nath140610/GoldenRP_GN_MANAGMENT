@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#A81820"/>
+  <path d="M0 712L1024 532V576L0 756Z" fill="#E2EA28"/>
+  <path d="M0 768L1024 588V680L0 860Z" fill="#E2E6EA"/>
+  <path d="M0 872L1024 692V736L0 916Z" fill="#E2EA28"/>
+  <text x="512" y="530" text-anchor="middle" font-family="Bahnschrift" font-weight="700" font-size="430" fill="#FFFFFF">SP</text>
+</svg>

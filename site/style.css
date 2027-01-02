@@ -45,6 +45,25 @@ header h1, #serveur { font-size: 18px; font-weight: 600; white-space: nowrap; }
 #serveur { background: var(--panneau); border: 0; padding: 4px; max-width: 400px; min-width: 0; flex-shrink: 1; text-overflow: ellipsis; }
 #etat { color: var(--second); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #etat.erreur { color: var(--alerte); }
+body { --bot: #24457a; }
+body[data-bot=pompiers] { --ciel: #e2ea28; --bot: #a81820; }
+body[data-bot] > header { box-shadow: inset 0 -2px var(--bot); border-bottom: 0; }
+#bots { display: flex; align-items: center; gap: 4px; padding: 4px; background: var(--fond); border-radius: 12px; flex: none; }
+.onglet { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px 0 4px; border: 0; border-radius: 8px; background: none; color: var(--second); font-weight: 600; white-space: nowrap; }
+.onglet img { width: 28px; height: 28px; border-radius: 6px; }
+.onglet:disabled { opacity: .5; cursor: default; }
+.onglet:hover:not(:disabled), .plus:hover { background: var(--haut); color: var(--texte); }
+.onglet[aria-pressed=true] { background: var(--bot); color: #fff; }
+.plus { width: 36px; height: 36px; border: 0; border-radius: 8px; background: none; color: var(--second); font-size: 22px; line-height: 1; }
+#l-bots { display: grid; gap: 8px; }
+.choix-bot { display: flex; align-items: center; gap: 16px; min-height: 72px; padding: 12px 16px; border: 1px solid var(--filet); border-radius: 12px; background: var(--carte); text-align: left; }
+.choix-bot:hover:not(:disabled) { background: var(--haut); }
+.choix-bot:disabled { cursor: default; color: var(--second); }
+.choix-bot img { width: 48px; height: 48px; border-radius: 10px; flex: none; }
+.choix-bot b, .choix-bot small { display: block; overflow-wrap: anywhere; } .choix-bot b { font-size: 17px; }
+.choix-bot small { color: var(--second); font-size: 14px; }
+#n-bots:not(:empty) { margin-top: 16px; color: var(--second); }
+#b-bots { margin-top: 16px; } #b-bots .doux { padding-left: 0; } #b-bots .doux:hover { background: none; }
 .fin { margin-left: auto; display: flex; gap: 8px; }
 h2 { font-size: 18px; line-height: 1.25; }
 
@@ -184,9 +203,11 @@ h3 { font-size: 15px; color: var(--second); margin: 24px 0 12px; }
 .choix { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: 8px; text-align: left; }
 .choix:hover { background: var(--haut); }
 .choix img { width: 32px; height: 32px; }
+body[data-bot=pompiers] .etabli { background: #a81820; } body[data-bot=pompiers] .taille { color: #ffd6d2; }
 
 /* ---- connexion */
 .connexion { min-height: 100vh; background: #131e38; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; overflow-x: hidden; }
+.connexion.pompiers { background: #a81820; } .pompiers .entree p { color: #ffd6d2; } .pompiers .entree .note { color: #f3bcb8; }
 .entree { padding: 48px 24px 48px clamp(24px, 6vw, 104px); }
 .marque { width: 88px; height: 88px; display: block; margin: 0 0 32px -8px; }
 .entree h1 { font-size: clamp(34px, 3.6vw, 56px); line-height: 1.08; letter-spacing: -.01em; text-wrap: balance; }
@@ -205,10 +226,11 @@ h3 { font-size: 15px; color: var(--second); margin: 24px 0 12px; }
 }
 @media (max-width: 860px) {
   .editeur { grid-template-columns: minmax(0, 1fr); }
-  aside, #etat, #inviter, #insignes, #sortir, .aide { display: none; }
+  aside, #etat, #insignes, #sortir, .aide { display: none; }
   .editeur { grid-template-rows: auto minmax(0, 1fr); }
   .editeur header { flex-wrap: wrap; padding: 10px 12px; }
   .editeur #serveur { flex: 1 1 0; }
+  .editeur #bots { flex: 1 0 100%; } .editeur header > img { display: none; }
   .editeur .fin { width: 100%; margin: 0; flex-wrap: wrap; } .editeur .fin > * { flex: 1; }
   main { padding: 16px 12px 96px; }
   .equipe { margin-left: calc(var(--p) * 16px); grid-template-columns: 24px 64px minmax(0, 1fr); }

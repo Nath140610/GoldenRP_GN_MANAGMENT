@@ -9,6 +9,7 @@
 </head>
 <body class="editeur attente">
 <header>
+  <nav id="bots" aria-label="Bot"></nav>
   <img id="icone" src="/s/logo.png" alt="">
   <h1 id="titre">Équipes</h1>
   <select id="serveur" aria-label="Serveur" hidden></select>
@@ -18,7 +19,6 @@
     <a class="btn" id="admin" href="/admin" hidden>Admin</a>
     <a class="btn" id="formulaires" href="/formulaires">Formulaires</a>
     <button class="btn" id="insignes">Insignes</button>
-    <a class="btn" id="inviter" target="_blank" rel="noopener">Inviter le bot</a>
     <button class="btn" id="voir">Aperçu</button>
     <button class="btn doux" id="sortir" hidden>Se déconnecter</button>
   </div>
@@ -61,7 +61,7 @@
 <section id="rien">
   <h2 id="t-rien">Ajoute d'abord le bot à ton serveur</h2>
   <p id="p-rien">Tu verras ici les serveurs où le bot est présent et que tu as le droit de gérer.</p>
-  <a class="btn fort" id="inviter2" target="_blank" rel="noopener">Inviter le bot</a>
+  <button class="btn fort" id="inviter2">Ajouter le bot</button>
 </section>
 
 <div id="legende" hidden></div>
@@ -109,6 +109,12 @@
   <p id="n-grades"></p>
   <ol id="l-grades"></ol>
   <div class="bas"><button class="btn doux" id="g-revenir">Remettre l'ordre d'avant</button><button class="btn" id="g-garder">Garder mon ordre</button><button class="btn fort" id="g-ranger">Remettre dans l'ordre</button></div>
+</dialog>
+<dialog id="d-bots">
+  <div class="haut"><h2 id="t-bots">Ajouter un bot</h2><button class="btn" data-ferme>Fermer</button></div>
+  <div id="l-bots"></div>
+  <p id="n-bots" role="status"></p>
+  <div class="bas" id="b-bots" hidden><button class="btn doux" id="bots-retour">Choisir un autre bot</button></div>
 </dialog>
 <dialog id="d-ban">
   <div class="haut"><h2>Le bot est banni</h2><button class="btn" data-ferme>Fermer</button></div>

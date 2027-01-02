@@ -3,6 +3,7 @@ const cle = location.hash.slice(1); // vide en ligne : la session est dans un co
 const CROIX = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>';
 const CRAYON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/></svg>';
 const GRIP = '<svg width="10" height="18" viewBox="0 0 10 18" fill="currentColor" aria-hidden="true"><circle cx="2" cy="3" r="1.6"/><circle cx="8" cy="3" r="1.6"/><circle cx="2" cy="9" r="1.6"/><circle cx="8" cy="9" r="1.6"/><circle cx="2" cy="15" r="1.6"/><circle cx="8" cy="15" r="1.6"/></svg>';
+const quelBot = new URLSearchParams(location.search).get('bot') || '';
 let etat, g, glisse = null, minuteur = null, passe = [], envoi = Promise.resolve();
 
 function el(balise, props = {}, ...enfants) {
@@ -18,7 +19,7 @@ function el(balise, props = {}, ...enfants) {
 async function api(chemin, methode = 'GET', corps) {
   let r;
   try {
-    r = await fetch('/api/' + chemin, { method: methode, headers: { 'X-Cle': cle, 'X-Demande': '1', 'Content-Type': 'application/json' },
+    r = await fetch('/api/' + chemin, { method: methode, headers: { 'X-Cle': cle, 'X-Demande': '1', 'X-Bot': quelBot, 'Content-Type': 'application/json' },
       body: corps && JSON.stringify(corps) });
   } catch { throw Error('Le site ne répond plus, réessaie dans un instant'); }
   const d = await r.json().catch(() => ({}));
@@ -116,7 +117,7 @@ function clavier(e, ev) {
 
 // ---- affichage
 const vignette = code => etat.vignettes[code] || g.persos.find(p => 'p:' + p.id === code);
-const insigneDe = e => vignette(e.insigne) || vignette(g.codes[e.id]) || etat.vignettes.grenade1;
+const insigneDe = e => vignette(e.insigne) || vignette(g.codes[e.id]) || etat.vignettes[etat.defaut];
 const pluriel = n => n ? `${n} membre${n > 1 ? 's' : ''}` : 'Aucun membre';
 function fiche(id) { return g.index[id] || (g.index = Object.fromEntries(g.membres.map(m => [m.id, m])))[id]; }
 function dessiner() {
@@ -126,7 +127,7 @@ function dessiner() {
   if (!lignes.length && g.lecture) $('equipes').append(el('p', { className: 'vide', textContent: 'Aucune équipe créée sur ce serveur' }));
   else if (!lignes.length) $('equipes').append(el('div', { className: 'accueil' },
     el('h2', { textContent: 'Commence par une équipe' }),
-    el('p', { textContent: 'Par exemple « Général », puis « Colonel » en dessous.' }),
+    el('p', { textContent: etat.exemple }),
     el('button', { className: 'btn fort', textContent: 'Créer la première équipe', onclick: () => creer(null) })));
   $('zone').scrollTop = defile;
   $('annuler').disabled = !passe.length;
@@ -335,7 +336,7 @@ const FONDS = ['#22314f', '#14171d', '#1f5c99', '#123a5e', '#3a4a3a', '#5b2333',
 const FILS = ['#e8edf4', '#ffffff', '#e3c06c', '#7ab2e2', '#c9ced6', '#d8303a', '#22314f', '#14171d'];
 let brouillon = null, essai = 0, minuteurEssai = null;
 function ouvrirAtelier(perso, depart, nom) {
-  const base = { forme: 'rect', fond: FONDS[0], fil: FILS[0], galon: 'aucun', nombre: 1, embleme: 'grenade', texte: '' };
+  const base = { forme: 'rect', fond: FONDS[0], fil: FILS[0], galon: 'aucun', nombre: 1, embleme: etat.embleme, texte: '' };
   brouillon = { id: perso?.id || null, modele: { ...base, ...(perso?.modele || depart) } };
   $('a-nom').value = perso?.nom || (nom ? `${nom} (copie)` : '');
   $('a-texte').value = brouillon.modele.texte;
@@ -549,7 +550,7 @@ function choisirServeur(id) {
   $('bandeau').hidden = !$('bandeau').textContent;
   $('formulaires').href = `/formulaires?serveur=${g.id}${location.hash}`;
   $('titre').textContent = g.nom; document.title = `Équipes de ${g.nom}`;
-  $('icone').src = g.icone || '/s/logo.png';
+  $('icone').src = g.icone || etat.bots.find(b => b.code === etat.bot)?.logo || '/s/logo.png';
   $('titre-image').value = g.titre; $('titre-image').placeholder = g.nom;
   $('salon').replaceChildren(...g.salons.map(s => el('option', { value: s.id, textContent: '# ' + s.nom })));
   if (g.salon) $('salon').value = g.salon;
@@ -562,6 +563,69 @@ function choisirServeur(id) {
 }
 $('sortir').onclick = async () => { if (minuteur) envoyer(); await envoi; await api('deconnexion', 'POST').catch(() => {}); location.href = '/'; };
 addEventListener('beforeunload', ev => { if (minuteur) ev.preventDefault(); });
+// ---- choix du bot, tout en haut
+function allerBot(code, serveur) {
+  const q = new URLSearchParams();
+  if (code !== 'gendarmerie') q.set('bot', code);
+  if (serveur) q.set('serveur', serveur);
+  const vers = '/' + (q.size ? '?' + q : '') + location.hash;
+  if (vers === location.pathname + location.search + location.hash) location.reload();
+  else location.href = vers;
+}
+async function quitterVers(code, serveur) { if (minuteur) envoyer(); await envoi; allerBot(code, serveur); }
+const logoBot = b => el('img', { src: b.logo, alt: '' });
+function montrerBots() {
+  document.body.dataset.bot = etat.bot;
+  const onglet = b => {
+    const n = el('button', { className: 'onglet', title: `Bot ${b.nom}`, onclick: () => b.code === etat.bot || quitterVers(b.code, b.serveurs.find(s => s.id === g?.id)?.id) },
+      logoBot(b), el('span', { textContent: b.nom }));
+    n.setAttribute('aria-pressed', b.code === etat.bot);
+    return n;
+  };
+  // Seulement les bots que la personne utilise déjà ; les autres s'ajoutent avec le plus.
+  $('bots').replaceChildren(...etat.bots.filter(b => b.code === etat.bot || b.serveurs.length).map(onglet),
+    el('button', { className: 'plus', textContent: '+', title: 'Ajouter un bot', 'aria-label': 'Ajouter un bot', onclick: () => ouvrirBots() }));
+  return etat.bots.find(b => b.code === etat.bot);
+}
+let veille = null;
+function finVeille() { clearInterval(veille); veille = null; }
+function ouvrirBots(bot) {
+  finVeille();
+  $('n-bots').textContent = '';
+  $('b-bots').hidden = !bot;
+  $('t-bots').textContent = bot ? `Ajouter le bot ${bot.nom}` : 'Ajouter un bot';
+  if (bot) choisirLieu(bot);
+  else $('l-bots').replaceChildren(...etat.bots.map(b => {
+    const n = b.serveurs.length, detail = b.souci || (n ? `Déjà sur ${n > 1 ? `${n} de tes serveurs` : b.serveurs[0].nom}` : 'Pas encore sur tes serveurs');
+    return el('button', { className: 'choix-bot', disabled: !b.pret, onclick: () => ouvrirBots(b) },
+      logoBot(b), el('span', {}, el('b', { textContent: b.nom }), el('small', { textContent: detail })));
+  }));
+  if (!$('d-bots').open) $('d-bots').showModal();
+}
+function choisirLieu(bot) {
+  const la = g && bot.serveurs.find(s => s.id === g.id), lieux = [];
+  const lieu = (titre, detail, action) => lieux.push(el('button', { className: 'choix-bot', onclick: action },
+    el('span', {}, el('b', { textContent: titre }), el('small', { textContent: detail }))));
+  if (la) lieu(g.nom, 'Le bot y est déjà, ouvrir ses équipes', () => quitterVers(bot.code, g.id));
+  else if (g && !g.autre) lieu(`Sur ${g.nom}`, 'Le serveur affiché en ce moment', () => inviter(bot, g.id));
+  lieu(g ? 'Sur un autre serveur' : 'Choisir un serveur', 'Tu le choisis dans la fenêtre de Discord', () => inviter(bot));
+  $('l-bots').replaceChildren(...lieux);
+}
+function inviter(bot, serveur) {
+  const avant = new Set(bot.serveurs.map(s => s.id));
+  open(bot.invitation + (serveur ? `&guild_id=${serveur}&disable_guild_select=true` : ''), '_blank', 'noopener');
+  $('n-bots').textContent = 'Termine dans la fenêtre de Discord, cette page suivra toute seule.';
+  finVeille();
+  const fin = Date.now() + 10 * 60e3;
+  veille = setInterval(async () => {
+    if (Date.now() > fin) return finVeille();
+    const r = await api('bots').catch(() => null);
+    const neuf = veille && r?.bots.find(b => b.code === bot.code)?.serveurs.find(s => !avant.has(s.id));
+    if (neuf) { finVeille(); quitterVers(bot.code, neuf.id); }
+  }, 3000);
+}
+$('d-bots').addEventListener('close', finVeille);
+$('bots-retour').onclick = () => ouvrirBots();
 async function lancer() {
   try {
     etat = await api('etat');
@@ -571,9 +635,17 @@ async function lancer() {
     return;
   }
   $('sortir').hidden = !etat.en_ligne;
-  $('admin').hidden = !etat.admin; $('admin').href = '/admin' + location.hash;
+  $('admin').hidden = !etat.admin; $('admin').href = '/admin' + (quelBot && `?bot=${quelBot}`) + location.hash;
   for (const s of etat.serveurs) { s.autre = s.lecture; s.lecture ||= s.pause; }
-  $('inviter').href = $('inviter2').href = etat.invitation;
+  const ici = montrerBots();
+  // Un gérant des pompiers seulement arrive directement sur son bot.
+  if (!quelBot && !etat.serveurs.length && !etat.bannis.length) {
+    const autre = etat.bots.find(b => b.code !== etat.bot && b.serveurs.length);
+    if (autre) return allerBot(autre.code);
+  }
+  $('formulaires').hidden = ici && !ici.complet;
+  $('inviter2').onclick = () => ouvrirBots(ici);
+  if (ici) $('t-rien').textContent = `Ajoute d'abord le bot ${ici.nom} à ton serveur`;
   document.body.classList.remove('attente');
   const phrase = b => `Le ${new Date(b.le * 1000).toLocaleDateString('fr-FR', { dateStyle: 'long' })}, le créateur du bot l'a banni de ce serveur.\nRaison : ${b.raison}`;
   if (!etat.serveurs.length) {
@@ -581,7 +653,7 @@ async function lancer() {
     if (b.length) {
       $('t-rien').textContent = un ? `Le bot est banni de ${b[0].nom}` : 'Le bot est banni de tes serveurs';
       $('p-rien').textContent = b.map(x => (un ? '' : x.nom + '\n') + phrase(x)).join('\n\n');
-      $('inviter').hidden = $('inviter2').hidden = true;
+      $('inviter2').hidden = true;
     }
     document.body.classList.add('aucun'); return dire('');
   }

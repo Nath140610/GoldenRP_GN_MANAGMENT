@@ -30,39 +30,55 @@ RANGS = [  # du plus précis au plus général ; le plus petit nombre est le plu
 INCONNU = 190  # sans grade reconnu : après les gendarmes, avant les élèves
 
 
-def simplifier(nom):
+MOTS_SP = ("controleur general colonel lieutenant commandant capitaine adjudant sergent caporal caporaux sapeur "
+           "pompier equipier equipe recrue stagiaire centre garde groupe classe chef adjoint responsable infirmier").split()
+RANGS_SP = [
+    (r"directeur|chef de (?:centre|corps|caserne)", 5), ("controleur|general", 40), ("colonel hors classe", 49),
+    ("lieutenant colonel", 60), ("colonel", 50), ("commandant", 70), ("capitaine", 80),
+    ("lieutenants? hors classe", 88), ("lieutenants? (?:2|2e|2eme|deuxieme) classe", 92), ("lieutenants?", 90),
+    ("adjudants? chefs?", 130), ("adjudants?", 140), ("sergents? chefs?", 150), ("sergents?", 160),
+    ("caporal chef|caporaux chefs?", 170), ("caporal|caporaux", 180),
+    (r"jsp|jeunes?|recrues?|stagiaires?|eleves?|essai", 220),
+    (r"sapeurs? (?:pompiers? )?(?:de )?(?:1|1re|1ere|premiere) classe", 200), ("sapeurs?|equipiers?", 205),
+    ("chefs? de (?:groupe|garde)", 115), ("responsable|gerant", 110),
+]
+TABLES = {"gendarmerie": (MOTS, RANGS), "pompiers": (MOTS_SP, RANGS_SP)}
+
+
+def simplifier(nom, connus=MOTS):
     n = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", nom).lower())
     n = "".join(c for c in n if not unicodedata.combining(c))
     mots = []
     for mot in re.sub(r"[^a-z0-9]+", " ", n).split():
-        proche = difflib.get_close_matches(mot, MOTS, 1, .8) if len(mot) >= 4 else []
+        proche = difflib.get_close_matches(mot, connus, 1, .8) if len(mot) >= 4 else []
         mots.append(proche[0] if proche else mot)
     return " ".join(mots)
 
 
-def rang(nom):
+def rang(nom, service="gendarmerie"):
     """Position du grade, ou None si le nom n'en contient aucun."""
-    n = f" {simplifier(nom)} "
-    for motif, r in RANGS:
+    connus, rangs = TABLES[service]
+    n = f" {simplifier(nom, connus)} "
+    for motif, r in rangs:
         if re.search(f" (?:{motif}) ", n):
             second = r < 200 and re.search(" (?:adjoint|second|assistant) ", n)
             return r + 1 if second else r
     return None
 
 
-def ordonner(liste):
+def ordonner(liste, service="gendarmerie"):
     """Nouvelle liste, rangée par grade. Chaque équipe reste sous la même équipe : seul l'ordre
     entre voisines change, et deux grades égaux gardent leur ordre."""
     def cle(e):
-        r = rang(e["nom"])
+        r = rang(e["nom"], service)
         return INCONNU if r is None else r
     return [e for e, _ in equipes.ranger(sorted(liste, key=cle))]
 
 
-def a_ranger(liste):
+def a_ranger(liste, service="gendarmerie"):
     """Vrai si au moins deux grades sont reconnus et que l'ordre actuel n'est pas le bon."""
-    connus = sum(rang(e["nom"]) is not None for e in liste)
-    return connus > 1 and ids(ordonner(liste)) != ids(e for e, _ in equipes.ranger(liste))
+    connus = sum(rang(e["nom"], service) is not None for e in liste)
+    return connus > 1 and ids(ordonner(liste, service)) != ids(e for e, _ in equipes.ranger(liste))
 
 
 def ids(liste):

@@ -21,7 +21,26 @@ CIEL = (122, 178, 226)
 BLEU = (28, 92, 166)
 ROUGE = (216, 48, 58)
 CLAIR = (168, 184, 212)
-ECUSSON = Path(__file__).parent / "logo" / "logo.png"
+LOGOS = Path(__file__).parent / "logo"
+ECUSSON = LOGOS / "logo.png"
+
+
+@dataclass(frozen=True)
+class Theme:
+    """Les couleurs d'un service. Le reste du dessin est commun."""
+    drap: tuple = DRAP
+    trait: tuple = CIEL  # liaisons entre équipes
+    accent: tuple = BLEU  # grade, sur fond blanc
+    clair: tuple = CLAIR  # texte secondaire, sur le drap
+    bandes: tuple = ((46, 10, CIEL), (22, 8, FEUILLE), (14, 0, ROUGE))
+    ecusson: Path = ECUSSON
+
+
+GENDARMERIE = Theme()
+# Rouge engin, et la bande jaune, argent, jaune de la tenue de feu.
+POMPIERS = Theme((168, 24, 32), (168, 24, 32), (168, 24, 32), (255, 214, 210),
+                 ((20, 5, (226, 234, 40)), (46, 5, (226, 230, 234)), (20, 0, (226, 234, 40))),
+                 LOGOS / "pompiers.png")
 
 E = 2  # suréchantillonnage : on dessine en double puis on réduit
 
@@ -114,13 +133,13 @@ def pluriel(n, mot):
 
 # ---------------------------------------------------------------- décor
 
-def tissu(img, x0, y0, x1, y1):
-    """Bleu nuit à trame légère, comme un tissu technique."""
-    motif = Image.new("RGB", (8, 8), DRAP)
+def tissu(img, x0, y0, x1, y1, th=GENDARMERIE):
+    """Couleur du service à trame légère, comme un tissu technique."""
+    motif = Image.new("RGB", (8, 8), th.drap)
     for x in range(8):
         for y in range(8):
             if (x // 4 + y // 4) % 2:
-                motif.putpixel((x, y), tuple(c + 4 for c in DRAP))
+                motif.putpixel((x, y), tuple(c + 4 for c in th.drap))
     ligne = Image.new("RGB", ((x1 - x0) * E, 8))
     for x in range(0, ligne.width, 8):
         ligne.paste(motif, (x, 0))
@@ -128,10 +147,10 @@ def tissu(img, x0, y0, x1, y1):
         img.paste(ligne.crop((0, 0, ligne.width, min(8, y1 * E - y))), (x0 * E, y))
 
 
-def bandes(img, x, y0, y1, ech=1.0):
+def bandes(img, x, y0, y1, ech=1.0, th=GENDARMERIE):
     """Marquage de véhicule : trois bandes inclinées, coupées net en haut et en bas."""
     d, pente = ImageDraw.Draw(img), (y1 - y0) * .42
-    for ep, vide, c in ((46, 10, CIEL), (22, 8, FEUILLE), (14, 0, ROUGE)):
+    for ep, vide, c in th.bandes:
         ep, vide = ep * ech, vide * ech
         d.polygon([(a * E, b * E) for a, b in ((x + pente, y0), (x + pente + ep, y0), (x + ep, y1),
                                                (x, y1))], fill=c)
@@ -178,10 +197,10 @@ def portrait(img, contenu, nom, x, y, cote):
     img.paste(im, (int(x * E), int(y * E)), masque)
 
 
-def ecusson(img, icone, cx, cy, diam):
+def ecusson(img, icone, cx, cy, diam, th=GENDARMERIE):
     """Logo du serveur cousu sur la manche ; celui du bot à défaut."""
     t = int(diam * E)
-    im = ouvrir(icone, t) or (ouvrir(ECUSSON.read_bytes(), t) if ECUSSON.exists() else None)
+    im = ouvrir(icone, t) or ouvrir(th.ecusson.read_bytes(), t)
     if im is None:
         return
     masque = Image.new("L", (t * 2, t * 2), 0)
@@ -209,7 +228,7 @@ ENTETE, CRAN = 232, 28
 MAX_PLANCHES = 9  # Discord accepte 10 fichiers par message
 
 
-def organigramme(equipes, icone=None, nom_serveur="", total=0, titre=""):
+def organigramme(equipes, icone=None, nom_serveur="", total=0, titre="", th=GENDARMERIE):
     """Renvoie une ou plusieurs planches larges : Discord rétrécit les images trop hautes."""
     rangs = []
     for e in equipes:
@@ -241,13 +260,13 @@ def organigramme(equipes, icone=None, nom_serveur="", total=0, titre=""):
         base = 0 if num else ENTETE
         H = base + sum(r[6] for _, r in page)
         img = Image.new("RGB", (L * E, H * E), FEUILLE)
-        tissu(img, 0, 0, BANDE, H)
+        tissu(img, 0, 0, BANDE, H, th)
         d = ImageDraw.Draw(img)
         droite = L - MARGE
         if not num:
-            tissu(img, 0, 0, L, ENTETE - 24)
-            bandes(img, 898, 0, ENTETE - 24)
-            ecusson(img, icone, BANDE / 2 + 6, (ENTETE - 24) / 2, 132)
+            tissu(img, 0, 0, L, ENTETE - 24, th)
+            bandes(img, 898, 0, ENTETE - 24, th=th)
+            ecusson(img, icone, BANDE / 2 + 6, (ENTETE - 24) / 2, 132, th)
             gros = propre(titre) if titre else propre(nom_serveur)
             petit = pluriel(total, "membre")
             if titre:
@@ -256,7 +275,7 @@ def organigramme(equipes, icone=None, nom_serveur="", total=0, titre=""):
             while taille > 46 and largeur(gros, taille) > 660:
                 taille -= 4
             ecrire(d, (X_NOM, 88), tronque(gros, taille, 660), taille, FEUILLE)
-            ecrire(d, (X_NOM, 146), tronque(petit, 34, 640, False), 34, CLAIR, gras=False)
+            ecrire(d, (X_NOM, 146), tronque(petit, 34, 640, False), 34, th.clair, gras=False)
 
         ancres, y = {}, base
         for k, (i, r) in enumerate(page):
@@ -275,7 +294,7 @@ def organigramme(equipes, icone=None, nom_serveur="", total=0, titre=""):
             depart = ancres[parent] + 48 * len(rangs[parent][1]) / 2 + 28 if parent in ancres else 0
             arrivee = ancres.get(i, H)
             pts = [(xp, depart), (xp, arrivee)] + ([(r[5] - 8, arrivee)] if i in ancres else [])
-            d.line([(a * E, b * E) for a, b in pts], fill=CIEL, width=4 * E)
+            d.line([(a * E, b * E) for a, b in pts], fill=th.trait, width=4 * E)
 
         y = base
         for i, (e, nom, visibles, noms, hauteurs, x, h) in page:
@@ -322,16 +341,16 @@ class Promu:
 PROMUS_PAR_IMAGE = 5
 
 
-def en_tete(img, h, icone, gros, petit):
-    """Bandeau bleu nuit : écusson, titre et marquage."""
-    tissu(img, 0, 0, L, h)
-    bandes(img, 898, 0, h)
-    ecusson(img, icone, BANDE / 2 + 6, h / 2, 132)
+def en_tete(img, h, icone, gros, petit, th=GENDARMERIE):
+    """Bandeau du service : écusson, titre et marquage."""
+    tissu(img, 0, 0, L, h, th)
+    bandes(img, 898, 0, h, th=th)
+    ecusson(img, icone, BANDE / 2 + 6, h / 2, 132, th)
     d, gros, taille = ImageDraw.Draw(img), propre(gros), 70
     while taille > 46 and largeur(gros, taille) > 660:
         taille -= 4
     ecrire(d, (X_NOM, h / 2 - 16), tronque(gros, taille, 660), taille, FEUILLE)
-    ecrire(d, (X_NOM, h / 2 + 42), tronque(propre(petit), 34, 640, False), 34, CLAIR, gras=False)
+    ecrire(d, (X_NOM, h / 2 + 42), tronque(propre(petit), 34, 640, False), 34, th.clair, gras=False)
 
 
 def bandeau(titre, nom_serveur, icone=None):
@@ -341,13 +360,13 @@ def bandeau(titre, nom_serveur, icone=None):
     return exporter(img, L, 208)
 
 
-def promotion(promus, icone=None, nom_serveur=""):
+def promotion(promus, icone=None, nom_serveur="", th=GENDARMERIE):
     """Une image annonçant de un à cinq promus."""
     entete, rang = 208, 252
     h = entete + rang * len(promus)
     img = Image.new("RGB", (L * E, h * E), FEUILLE)
-    tissu(img, 0, entete, BANDE, h)
-    en_tete(img, entete, icone, "Promotions" if len(promus) > 1 else "Promotion", nom_serveur)
+    tissu(img, 0, entete, BANDE, h, th)
+    en_tete(img, entete, icone, "Promotions" if len(promus) > 1 else "Promotion", nom_serveur, th)
     d = ImageDraw.Draw(img)
     cote, x = 180, X_NOM + 180 + 36
     place = L - MARGE - x
@@ -358,7 +377,7 @@ def promotion(promus, icone=None, nom_serveur=""):
         patch(img, p.insigne, BANDE / 2, y + rang / 2, 138)
         portrait(img, p.avatar, p.nom, X_NOM, y + (rang - cote) / 2, cote)
         ecrire(d, (x, y + 72), tronque(propre(p.nom), 58, place), 58, ENCRE)
-        ecrire(d, (x, y + 132), tronque(propre(p.nouveau), 42, place), 42, BLEU)
+        ecrire(d, (x, y + 132), tronque(propre(p.nouveau), 42, place), 42, th.accent)
         ecrire(d, (x, y + 184), tronque(f"Auparavant {propre(p.ancien)}", 31, place, False), 31,
                SECOND, gras=False)
     return exporter(img, L, h)
@@ -425,17 +444,18 @@ def rapport(r, numero, auteur, avatar=None, insigne=None, icone=None, nom_serveu
 
 # ---------------------------------------------------------------- fiche
 
-def carte(nom, equipe, modele, superieur, matricule, arrivee, avatar=None, unite="", icone=None):
+def carte(nom, equipe, modele, superieur, matricule, arrivee, avatar=None, unite="", icone=None,
+          th=GENDARMERIE):
     l, h, m = 1160, 640, 270
     img = Image.new("RGB", (l * E, h * E), FEUILLE)
-    tissu(img, 0, 0, m, h)
-    ecusson(img, icone, m / 2, 112, 132)
+    tissu(img, 0, 0, m, h, th)
+    ecusson(img, icone, m / 2, 112, 132, th)
     if modele:
         patch(img, modele, m / 2, 356, 210)
     # Marquage au bas de la bande, coupé à sa largeur.
-    pied = Image.new("RGB", (m * E, 92 * E), DRAP)
-    tissu(pied, 0, 0, m, 92)
-    bandes(pied, 66, 0, 92, .9)
+    pied = Image.new("RGB", (m * E, 92 * E), th.drap)
+    tissu(pied, 0, 0, m, 92, th)
+    bandes(pied, 66, 0, 92, .9, th)
     img.paste(pied, (0, (h - 92) * E))
     d = ImageDraw.Draw(img)
     x, dr = m + 52, l - 52
@@ -446,7 +466,7 @@ def carte(nom, equipe, modele, superieur, matricule, arrivee, avatar=None, unite
     for ligne in lignes(propre(nom), 70, place, 2):
         ecrire(d, (x, y), ligne, 70, ENCRE)
         y += 72
-    ecrire(d, (x, y + 2), tronque(propre(equipe), 42, place), 42, BLEU if modele else SECOND)
+    ecrire(d, (x, y + 2), tronque(propre(equipe), 42, place), 42, th.accent if modele else SECOND)
     d.rectangle((x * E, 366 * E, dr * E, 370 * E - 1), fill=ENCRE)
     champs = [("Matricule", matricule), ("Arrivée", arrivee), ("Sous les ordres de", superieur)]
     for (champ, valeur), decal in zip(champs, (0, 180, 450)):
