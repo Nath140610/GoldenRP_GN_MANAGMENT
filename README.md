@@ -60,14 +60,14 @@ qui ont la permission « Gérer le serveur » peuvent modifier un serveur. Le pr
 ## Le bot des pompiers
 
 Un deuxième bot, sur le même site et le même Render. Il gère les équipes, avec ses grades, ses insignes et ses
-couleurs ; pas encore les formulaires, rapports et mandats.
+couleurs, et les formulaires de demande ; pas encore les rapports et mandats.
 
 1. Portail Discord : crée une application, puis onglet **Bot**, active **Server Members Intent** et copie le token.
 2. Render, **Environment** : ajoute `DISCORD_TOKEN_POMPIERS` avec ce token.
 
 Rien d'autre à remplir : l'identifiant de l'application est lu tout seul, et la connexion au site passe par le bot
 de gendarmerie. Sur le site, le **+** en haut ajoute un bot au serveur affiché ou à un autre. Les deux bots peuvent
-être sur le même serveur : leurs équipes restent séparées. Dans Discord, ses commandes sont `/pompiers configurer` et
+être sur le même serveur : leurs équipes, formulaires et demandes restent séparés. Dans Discord, ses commandes sont `/pompiers configurer` et
 `/pompiers publier`. Si son token manque ou est refusé, le bot de gendarmerie continue normalement.
 
 ## Lancer sur un PC
@@ -85,9 +85,19 @@ ou un passage au même niveau n'est pas annoncé.
 ## Formulaires de demande
 
 Bouton **Formulaires** du site. Le staff compose les questions (texte court, texte long, QCM à une ou
-plusieurs réponses), puis envoie le bouton dans un salon. Les membres répondent sur `/demande` après
-s'être connectés avec Discord. Le staff accepte ou refuse, et la personne reçoit la réponse en message
-privé. Les réponses ne sont visibles que par ceux qui ont « Gérer le serveur » sur ce serveur.
+plusieurs réponses, titres de partie), puis envoie le bouton dans un salon. Pour répondre, il suffit d'écrire son
+pseudo Discord, sans se connecter : la personne doit être sur le serveur, et le staff voit que le pseudo n'est pas
+vérifié. Le staff accepte ou refuse, et la personne reçoit la réponse en message privé. Les réponses ne sont visibles
+que par ceux qui ont « Gérer le serveur » sur ce serveur.
+
+La page prévient la personne de ne pas la quitter. À partir de sa première réponse, le nombre de sorties (autre onglet,
+autre application) et leur durée sont montrés au staff avec la demande. C'est un indice, pas une preuve : un deuxième
+appareil ne se voit pas. Une case du formulaire coupe ce suivi.
+
+L'onglet **Message groupé** réunit plusieurs formulaires dans un seul message Discord, avec un bouton pour chacun. Il
+se met à jour quand un formulaire change de nom, ferme ou est supprimé.
+
+Les questionnaires Gendarmerie et GIGN de `modeles.py` sont ajoutés une seule fois au serveur de la gendarmerie.
 
 ## Ordre des grades
 

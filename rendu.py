@@ -353,10 +353,10 @@ def en_tete(img, h, icone, gros, petit, th=GENDARMERIE):
     ecrire(d, (X_NOM, h / 2 + 42), tronque(propre(petit), 34, 640, False), 34, th.clair, gras=False)
 
 
-def bandeau(titre, nom_serveur, icone=None):
+def bandeau(titre, nom_serveur, icone=None, th=GENDARMERIE):
     """Image du message qui porte le bouton d'un formulaire."""
-    img = Image.new("RGB", (L * E, 208 * E), DRAP)
-    en_tete(img, 208, icone, titre, nom_serveur)
+    img = Image.new("RGB", (L * E, 208 * E), th.drap)
+    en_tete(img, 208, icone, titre, nom_serveur, th)
     return exporter(img, L, 208)
 
 

@@ -2,6 +2,8 @@
 const $ = id => document.getElementById(id);
 const cle = location.hash.slice(1); // seulement quand le site tourne sur un PC
 const quelBot = new URLSearchParams(location.search).get('bot') || ''; // vide : gendarmerie
+const LOGO = quelBot === 'pompiers' ? '/s/logo-pompiers.png' : '/s/logo.png';
+if (quelBot) document.body.dataset.bot = quelBot;
 function el(balise, props = {}, ...enfants) {
   const n = document.createElement(balise);
   for (const [k, v] of Object.entries(props)) k in n && k !== 'list' ? n[k] = v : n.setAttribute(k, v);

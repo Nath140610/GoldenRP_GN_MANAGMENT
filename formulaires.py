@@ -1,6 +1,9 @@
 """Formulaires de demande : le staff compose les questions sur le site, le bot poste un bouton
 dans un salon, les membres répondent sur /demande et le staff accepte ou refuse."""
+import copy
 import re
+
+import modeles
 
 IDENT = r"[a-z0-9]{1,32}"
 TYPES = ("court", "long", "choix", "cases")
@@ -48,6 +51,8 @@ def valider(brut, ident):
             if len(options) > MAX_OPTIONS:
                 raise ValueError(f"{MAX_OPTIONS} réponses au maximum à la question {n}")
             propre["options"] = options
+        if ligne(q.get("section"), 60):  # titre de la partie qui commence à cette question
+            propre["section"] = ligne(q["section"], 60)
         questions.append(propre)
     titre = ligne(brut.get("titre"), 60)
     if not titre:
@@ -55,7 +60,60 @@ def valider(brut, ident):
     alerte = str(brut.get("alerte") or "")
     return {"id": ident, "titre": titre, "texte": paragraphe(brut.get("texte"), 1500),
             "ouvert": bool(brut.get("ouvert")), "questions": questions,
+            "surveiller": bool(brut.get("surveiller", True)),
             "alerte": int(alerte) if alerte.isdigit() else None}
+
+
+def ajouter_prets(c):
+    """Ajoute les formulaires prêts à l'emploi, une seule fois. Renvoie True si quelque chose a changé."""
+    liste = c.setdefault("formulaires", [])
+    neufs = [m for m in modeles.PRETS if all(f["id"] != m["id"] for f in liste)]
+    if c.get("prets") or len(liste) + len(neufs) > MAX_FORMULAIRES:
+        return False
+    c["prets"] = True
+    liste += [{**copy.deepcopy(m), "ouvert": True, "alerte": None} for m in neufs]
+    return True
+
+
+def valider_groupe(brut, liste):
+    """Le message qui réunit plusieurs formulaires, dans l'ordre choisi par le staff."""
+    choisis, connus = brut.get("formulaires"), {f["id"] for f in liste}
+    if not isinstance(choisis, list) or not all(isinstance(i, str) for i in choisis):
+        raise ValueError("Format inattendu")
+    choisis = [i for i in dict.fromkeys(choisis) if i in connus]
+    if not choisis:
+        raise ValueError("Choisis au moins un formulaire")
+    titre = ligne(brut.get("titre"), 60)
+    if not titre:
+        raise ValueError("Donne un titre au message")
+    return {"id": "groupe", "titre": titre, "texte": paragraphe(brut.get("texte"), 1500),
+            "ouvert": True, "formulaires": choisis}
+
+
+def chercher_membre(membres, pseudo):
+    """Retrouve quelqu'un par son pseudo Discord : son nom d'utilisateur d'abord, qui est unique."""
+    nom = lambda t: " ".join(str(t or "").split()).removeprefix("@").casefold()
+    voulu = nom(pseudo)[:100]
+    if not voulu:
+        raise ValueError("Écris ton pseudo Discord")
+    humains = [m for m in membres if not m.bot]
+    trouves = ([m for m in humains if nom(m.name) == voulu]
+               or [m for m in humains if voulu in (nom(m.display_name), nom(getattr(m, "global_name", "")))])
+    if not trouves:
+        raise ValueError("Ce pseudo n'est pas sur le serveur Discord. Vérifie comment il s'écrit, "
+                         "ou rejoins d'abord le serveur")
+    if len(trouves) > 1:
+        raise ValueError("Plusieurs personnes ont ce pseudo. Écris plutôt ton nom d'utilisateur, "
+                         "celui en minuscules sur ton profil Discord")
+    return trouves[0]
+
+
+def sorties(brut):
+    """Combien de fois la page a été quittée, et combien de secondes en tout. C'est le navigateur
+    qui le dit : un indice pour le staff, pas une preuve."""
+    if not isinstance(brut, dict) or not all(type(brut.get(k)) is int for k in ("fois", "secondes")):
+        return None
+    return {"fois": min(max(brut["fois"], 0), 999), "secondes": min(max(brut["secondes"], 0), 86400)}
 
 
 def repondre(formulaire, brut):

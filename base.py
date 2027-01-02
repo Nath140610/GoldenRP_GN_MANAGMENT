@@ -37,6 +37,15 @@ create table if not exists hierarchie_gn.demandes (
     donnees jsonb not null,
     cree timestamptz not null default now()
 );
+create table if not exists hierarchie_gn.demandes_pompiers (
+    id bigint generated always as identity primary key,
+    serveur bigint not null,
+    formulaire text not null,
+    auteur bigint not null,
+    statut text not null default 'attente',
+    donnees jsonb not null,
+    cree timestamptz not null default now()
+);
 create table if not exists hierarchie_gn.mesures (
     serveur bigint not null,
     jour date not null,
@@ -52,6 +61,9 @@ create table if not exists hierarchie_gn.visites (
 create index if not exists demandes_liste on hierarchie_gn.demandes (serveur, statut, id desc);
 create unique index if not exists demandes_une_en_attente
     on hierarchie_gn.demandes (serveur, formulaire, auteur) where statut = 'attente';
+create index if not exists demandes_pompiers_liste on hierarchie_gn.demandes_pompiers (serveur, statut, id desc);
+create unique index if not exists demandes_pompiers_une_en_attente
+    on hierarchie_gn.demandes_pompiers (serveur, formulaire, auteur) where statut = 'attente';
 """
 
 
@@ -81,13 +93,14 @@ class Base:
         self.pool = None
         self.verrou = asyncio.Lock()
         self.table, self.fichier = "serveurs", None
+        self.demandes, self.fichier_demandes = "demandes", FICHIER_DEMANDES
 
     async def ouvrir(self):
         if not self.url:
             if FICHIER.exists():
                 self.donnees = json.loads(FICHIER.read_text(encoding="utf-8"))
-            if FICHIER_DEMANDES.exists():
-                self.demandes_locales = json.loads(FICHIER_DEMANDES.read_text(encoding="utf-8"))
+            if self.fichier_demandes.exists():
+                self.demandes_locales = json.loads(self.fichier_demandes.read_text(encoding="utf-8"))
             if FICHIER_MESURES.exists():
                 self.mesures_locales = json.loads(FICHIER_MESURES.read_text(encoding="utf-8"))
             if FICHIER_VISITES.exists():
@@ -113,10 +126,15 @@ class Base:
         autre = copy.copy(self)
         autre.table, autre.fichier = table, FICHIER.with_name(f"{FICHIER.stem}-{table}.json")
         autre.donnees, autre.verrou = {}, asyncio.Lock()
+        autre.demandes = table.replace("serveurs", "demandes")
+        autre.fichier_demandes = FICHIER_DEMANDES.with_name(f"{FICHIER_DEMANDES.stem}-{table}.json")
+        autre.demandes_locales = []
         if self.pool:
             await autre.charger()
         elif autre.fichier.exists():
             autre.donnees = json.loads(autre.fichier.read_text(encoding="utf-8"))
+        if not self.pool and autre.fichier_demandes.exists():
+            autre.demandes_locales = json.loads(autre.fichier_demandes.read_text(encoding="utf-8"))
         return autre
 
     async def fermer(self):
@@ -190,7 +208,7 @@ class Base:
         if self.pool:
             lignes = await self.sql(
                 "select serveur, statut, (cree at time zone 'utc')::date jour, count(*)::int n "
-                "from hierarchie_gn.demandes group by 1, 2, 3")
+                f"from hierarchie_gn.{self.demandes} group by 1, 2, 3")
         else:
             lignes = [{"serveur": x["serveur"], "statut": x["statut"], "n": 1,
                        "jour": datetime.fromtimestamp(x["cree"], timezone.utc).date()}
@@ -263,7 +281,7 @@ class Base:
             import asyncpg
             try:
                 l = await self.sql(
-                    "insert into hierarchie_gn.demandes (serveur, formulaire, auteur, donnees) "
+                    f"insert into hierarchie_gn.{self.demandes} (serveur, formulaire, auteur, donnees) "
                     "values ($1, $2, $3, $4::jsonb) returning id",
                     serveur, formulaire, auteur, json.dumps(donnees, ensure_ascii=False))
             except asyncpg.UniqueViolationError:
@@ -274,12 +292,12 @@ class Base:
             raise double
         ident = max((x["id"] for x in self.demandes_locales), default=0) + 1
         self.demandes_locales.append({"id": ident, **d, "donnees": donnees, "cree": int(time.time())})
-        self.ecrire(FICHIER_DEMANDES, self.demandes_locales)
+        self.ecrire(self.fichier_demandes, self.demandes_locales)
         return ident
 
     async def lister(self, serveur, statut, limite=100):
         if self.pool:
-            l = await self.sql(f"select {self.COLONNES} from hierarchie_gn.demandes "
+            l = await self.sql(f"select {self.COLONNES} from hierarchie_gn.{self.demandes} "
                                "where serveur = $1 and statut = $2 order by id desc limit $3",
                                serveur, statut, limite)
         else:
@@ -289,7 +307,7 @@ class Base:
 
     async def compter(self, serveur):
         if self.pool:
-            l = await self.sql("select statut, count(*) n from hierarchie_gn.demandes "
+            l = await self.sql(f"select statut, count(*) n from hierarchie_gn.{self.demandes} "
                                "where serveur = $1 group by statut", serveur)
             return {x["statut"]: x["n"] for x in l}
         res = {}
@@ -300,7 +318,7 @@ class Base:
 
     async def derniere(self, serveur, formulaire, auteur):
         if self.pool:
-            l = await self.sql(f"select {self.COLONNES} from hierarchie_gn.demandes where serveur = $1 "
+            l = await self.sql(f"select {self.COLONNES} from hierarchie_gn.{self.demandes} where serveur = $1 "
                                "and formulaire = $2 and auteur = $3 order by id desc limit 1",
                                serveur, formulaire, auteur)
         else:
@@ -312,7 +330,7 @@ class Base:
         """Enregistre la décision, ou renvoie None si un autre membre du staff a déjà répondu."""
         if self.pool:
             l = await self.sql(
-                "update hierarchie_gn.demandes set statut = $3, donnees = donnees || $4::jsonb "
+                f"update hierarchie_gn.{self.demandes} set statut = $3, donnees = donnees || $4::jsonb "
                 f"where serveur = $1 and id = $2 and statut = 'attente' returning {self.COLONNES}",
                 serveur, ident, statut, json.dumps(decision, ensure_ascii=False))
         else:
@@ -321,5 +339,5 @@ class Base:
             for x in l:
                 x["statut"] = statut
                 x["donnees"].update(decision)
-            self.ecrire(FICHIER_DEMANDES, self.demandes_locales)
+            self.ecrire(self.fichier_demandes, self.demandes_locales)
         return self.demande(l[0]) if l else None

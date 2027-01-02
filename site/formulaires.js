@@ -1,5 +1,6 @@
 const TYPES = { court: 'Texte court', long: 'Texte long', choix: 'QCM, une seule réponse', cases: 'QCM, plusieurs réponses' };
 const STATUTS = { attente: 'En attente', acceptee: 'Acceptées', refusee: 'Refusées' };
+const VUES = ['demandes', 'formulaires', 'groupe', 'mandats', 'rapports'];
 let serveur, formulaires = [], salons = [], demandes = [], nombres = {}, statut = 'attente', vue = 'demandes';
 let f = null, modifie = false, tour = 0;
 const neuf = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), o => o.toString(16).padStart(2, '0')).join('');
@@ -35,7 +36,7 @@ function listeDemandes(choisie) {
     })),
     ...demandes.map(d => {
       const b = el('button', { className: 'ligne', onclick: () => listeDemandes(d) },
-        el('img', { src: d.avatar || '/s/logo.png', alt: '' }), el('span', {}, el('b', { textContent: d.nom }), el('small', { textContent: `${d.titre}, ${quand(d.cree)}` })));
+        el('img', { src: d.avatar || LOGO, alt: '' }), el('span', {}, el('b', { textContent: d.nom }), el('small', { textContent: `${d.titre}, ${quand(d.cree)}` })));
       b.setAttribute('aria-pressed', d === choisie); return b;
     }));
   if (!demandes.length) $('volet').append(el('p', { className: 'vide', textContent: { attente: 'Aucune demande à traiter', acceptee: 'Aucune demande acceptée', refusee: 'Aucune demande refusée' }[statut] }));
@@ -43,6 +44,7 @@ function listeDemandes(choisie) {
   choisie ? voirDemande(choisie) : $('detail').replaceChildren();
   if (choisie && innerWidth <= 860) $('detail').scrollIntoView({ block: 'start' });
 }
+const duree = s => s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
 function voirDemande(d) {
   const reponse = r => !r.length ? el('p', { className: 'sans', textContent: 'Pas de réponse' })
     : Array.isArray(r) ? el('ul', {}, ...r.map(x => el('li', { textContent: x }))) : el('p', { textContent: r });
@@ -58,8 +60,10 @@ function voirDemande(d) {
   const boutons = [el('button', { className: 'btn fort', textContent: 'Accepter', onclick: () => trancher('acceptee') }),
     confirmer(el('button', { className: 'btn danger', textContent: 'Refuser' }), 'Confirmer le refus', () => trancher('refusee'))];
   $('detail').replaceChildren(
-    el('div', { className: 'personne' }, el('img', { src: d.avatar || '/s/logo.png', alt: '' }),
-      el('div', {}, el('h2', { textContent: d.nom }), el('p', { textContent: `${d.parti ? "N'est plus sur le serveur" : d.pseudo}. ${d.titre}, le ${quand(d.cree)}` }))),
+    el('div', { className: 'personne' }, el('img', { src: d.avatar || LOGO, alt: '' }),
+      el('div', {}, el('h2', { textContent: d.nom }), el('p', { textContent: `${d.parti ? "N'est plus sur le serveur" : d.pseudo}. ${d.titre}, le ${quand(d.cree)}` }),
+        d.connecte === false && el('p', { textContent: "Envoyée sans connexion : le pseudo a été écrit à la main, il n'est pas vérifié." }))),
+    d.sorties && el('p', { className: 'avis' + (d.sorties.fois ? ' vu' : ''), textContent: d.sorties.fois ? `A quitté la page ${d.sorties.fois} fois pendant ses réponses, ${duree(d.sorties.secondes)} en tout.` : "N'a pas quitté la page pendant ses réponses." }) || '',
     el('dl', {}, ...d.reponses.flatMap(r => [el('dt', { textContent: r.question }), el('dd', {}, reponse(r.reponse))])),
     d.statut === 'attente'
       ? el('div', { className: 'decision' }, el('label', { className: 'etiquette', htmlFor: 'motif', textContent: 'Message pour la personne, facultatif' }), motif, el('div', { className: 'boutons' }, ...boutons))
@@ -77,9 +81,9 @@ function listeFormulaires() {
 }
 function creer() {
   if (!quitter()) return;
-  choisir({ id: neuf(), titre: 'Recrutement', texte: '', ouvert: true, alerte: null, salon: null, questions: [
+  choisir({ id: neuf(), titre: 'Recrutement', texte: '', ouvert: true, surveiller: true, alerte: null, salon: null, questions: [
     { id: neuf(), type: 'court', titre: 'Quel est ton nom RP ?', requis: true },
-    { id: neuf(), type: 'choix', titre: 'As-tu déjà joué gendarme ?', requis: true, options: ['Oui', 'Non'] },
+    { id: neuf(), type: 'choix', titre: quelBot === 'pompiers' ? 'As-tu déjà joué pompier ?' : 'As-tu déjà joué gendarme ?', requis: true, options: ['Oui', 'Non'] },
     { id: neuf(), type: 'long', titre: 'Pourquoi veux-tu nous rejoindre ?', requis: true }] });
   toucher();
 }
@@ -93,6 +97,7 @@ function editer() {
   const titre = el('input', { className: 'champ', id: 'f-titre', value: f.titre, maxLength: 60, oninput: () => { f.titre = titre.value; toucher(); } });
   const texte = el('textarea', { className: 'champ', id: 'f-texte', value: f.texte, maxLength: 1500, placeholder: 'Les conditions pour postuler, par exemple', oninput: () => { f.texte = texte.value; toucher(); } });
   const ouvert = el('input', { type: 'checkbox', checked: f.ouvert, onchange: () => { f.ouvert = ouvert.checked; toucher(); } });
+  const surveiller = el('input', { type: 'checkbox', checked: f.surveiller, onchange: () => { f.surveiller = surveiller.checked; toucher(); } });
   const options = premier => [el('option', { value: '', textContent: premier }), ...salons.map(s => el('option', { value: s.id, textContent: '# ' + s.nom }))];
   const alerte = el('select', { className: 'champ', id: 'f-alerte', onchange: () => { f.alerte = alerte.value || null; toucher(); } }, ...options('Ne pas prévenir'));
   alerte.value = f.alerte || '';
@@ -115,7 +120,8 @@ function editer() {
     el('div', { className: 'bloc' },
       el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-titre', textContent: 'Nom' }), titre),
       el('div', {}, el('label', { className: 'etiquette', htmlFor: 'f-texte', textContent: 'Présentation' }), texte),
-      el('label', { className: 'coche' }, ouvert, el('span', { textContent: 'Les membres peuvent répondre' }))),
+      el('label', { className: 'coche' }, ouvert, el('span', { textContent: 'Les membres peuvent répondre' })),
+      el('label', { className: 'coche' }, surveiller, el('span', { textContent: 'Signaler au staff si la personne quitte la page' }))),
     el('h3', { textContent: 'Questions' }), el('div', { id: 'questions' }),
     el('button', { className: 'btn', textContent: 'Ajouter une question', onclick: () => {
       if (f.questions.length >= 20) return dire('20 questions au maximum', true);
@@ -146,8 +152,14 @@ function questions(viser) {
       q.options.push(''); toucher(); questions();
       [...$('questions').children[i].querySelectorAll('.reponses input')].at(-1).focus();
     } }));
-    return el('div', { className: 'bloc' }, el('div', { className: 'duo' }, titre, type), choix,
+    const partie = q.section != null && el('input', { className: 'champ', value: q.section, maxLength: 60, placeholder: 'Titre de la partie', 'aria-label': `Titre de la partie avant la question ${i + 1}`, oninput: () => { q.section = partie.value; toucher(); } });
+    return el('div', { className: 'bloc' }, partie, el('div', { className: 'duo' }, titre, type), choix,
       el('div', { className: 'outils' }, el('label', { className: 'coche' }, requis, el('span', { textContent: 'Obligatoire' })),
+        el('button', { className: 'btn doux', textContent: partie ? 'Retirer le titre' : 'Titre au-dessus', onclick: () => {
+          if (partie) delete q.section; else q.section = '';
+          toucher(); questions();
+          if (q.section != null) $('questions').children[i].querySelector('input').focus();
+        } }),
         el('button', { className: 'btn doux', textContent: 'Monter', disabled: !i, onclick: bouger(-1) }),
         el('button', { className: 'btn doux', textContent: 'Descendre', disabled: i === f.questions.length - 1, onclick: bouger(1) }),
         el('button', { className: 'btn doux', textContent: 'Supprimer', onclick: () => { f.questions.splice(i, 1); toucher(); questions(); } })));
@@ -240,17 +252,49 @@ function rapports(reglage) {
     reglage ? el('div', { className: 'pied' }, confirmer(el('button', { className: 'btn danger', textContent: 'Retirer le bouton' }), 'Confirmer le retrait', retirer), el('span', { textContent: 'Les rapports déjà postés restent dans Discord' })) : '');
 }
 
+// ---- plusieurs formulaires dans un seul message Discord
+function groupe(reglage) {
+  const g = reglage || { titre: 'Recrutement', texte: '', formulaires: formulaires.map(x => x.id), salon: '' };
+  if (!formulaires.length) return $('detail').replaceChildren(el('div', { className: 'accueil' }, el('h2', { textContent: "Crée d'abord un formulaire" }),
+    el('p', { textContent: 'Ce message réunit plusieurs formulaires, avec un bouton pour chacun.' }), el('button', { className: 'btn fort', textContent: 'Aller aux formulaires', onclick: () => montrer('formulaires') })));
+  const titre = el('input', { className: 'champ', value: g.titre, maxLength: 60 }), texte = el('textarea', { className: 'champ', value: g.texte, maxLength: 1500 });
+  const salon = choixSalon(g.salon);
+  const ranges = [...g.formulaires.map(i => formulaires.find(x => x.id === i)).filter(Boolean), ...formulaires.filter(x => !g.formulaires.includes(x.id))];
+  const coches = ranges.map(x => el('input', { type: 'checkbox', value: x.id, checked: g.formulaires.includes(x.id) }));
+  const nom = () => !reglage ? 'Envoyer le message' : reglage.salon === salon.value ? 'Mettre à jour' : 'Déplacer ici';
+  const envoyer = el('button', { className: 'btn fort', textContent: nom(), onclick: async () => {
+    if (!salon.value) return dire('Choisis un salon', true);
+    envoyer.disabled = true; dire('Envoi en cours…');
+    const n = tour;
+    try {
+      const r = await api(base() + 'groupe', 'PUT', { titre: titre.value, texte: texte.value, salon: salon.value, formulaires: coches.filter(c => c.checked).map(c => c.value) });
+      if (n === tour) { groupe(r); dire('Le message est dans Discord'); }
+    } catch (e) { dire(e.message, true); envoyer.disabled = false; }
+  } });
+  salon.onchange = () => { envoyer.textContent = nom(); };
+  const retirer = async () => { try { await api(base() + 'groupe', 'DELETE'); groupe(null); dire('Message retiré'); } catch (e) { dire(e.message, true); } };
+  $('detail').replaceChildren(el('div', { className: 'barre' }, el('h2', { textContent: 'Message groupé' })),
+    el('p', { className: 'explication', textContent: 'Un seul message Discord avec plusieurs formulaires, et un bouton pour chacun. Par exemple Gendarmerie, GIGN et Police nationale.' }),
+    el('div', { className: 'bloc' }, legende('g-titre', 'Titre', titre), legende('g-texte', 'Présentation, facultatif', texte)),
+    el('h3', { textContent: 'Formulaires à mettre dedans' }),
+    el('div', { className: 'bloc' }, ...ranges.map((x, i) => el('label', { className: 'coche' }, coches[i], el('span', { textContent: x.ouvert ? x.titre : `${x.titre} (fermé)` })))),
+    el('h3', { textContent: 'Dans Discord' }),
+    el('div', { className: 'bloc' }, legende('g-salon', 'Mettre le message dans', salon), el('div', {}, envoyer)),
+    reglage ? el('div', { className: 'pied' }, confirmer(el('button', { className: 'btn danger', textContent: 'Retirer le message' }), 'Confirmer le retrait', retirer), el('span', { textContent: 'Les formulaires sont gardés' })) : '');
+}
+
 // ---- navigation
 async function montrer(v) {
   vue = v; modifie = false; f = null; tour++; dire('');
-  document.body.classList.toggle('seul', v === 'mandats' || v === 'rapports');
-  for (const x of ['demandes', 'formulaires', 'mandats', 'rapports']) $('v-' + x).setAttribute('aria-pressed', x === v);
+  document.body.classList.toggle('seul', v !== 'demandes' && v !== 'formulaires');
+  for (const x of VUES) $('v-' + x).setAttribute('aria-pressed', x === v);
   $('volet').replaceChildren(); $('detail').replaceChildren();
   try {
     if (v === 'demandes') return await chargerDemandes();
     const n = tour, r = await api(base() + 'formulaires');
     if (n !== tour) return;
     formulaires = r.formulaires; salons = r.salons;
+    if (v === 'groupe') return groupe(r.groupe);
     if (v === 'mandats') return mandats(r.mandat);
     if (v === 'rapports') return rapports(r.rapport);
     choisir(formulaires[0] || null);
@@ -258,7 +302,7 @@ async function montrer(v) {
 }
 $('v-demandes').onclick = () => quitter() && montrer('demandes');
 $('v-formulaires').onclick = () => vue !== 'formulaires' && montrer('formulaires');
-for (const v of ['mandats', 'rapports']) $('v-' + v).onclick = () => vue !== v && quitter() && montrer(v);
+for (const v of ['groupe', 'mandats', 'rapports']) $('v-' + v).onclick = () => vue !== v && quitter() && montrer(v);
 async function lancer() {
   let r;
   try { r = await api('serveurs'); }
@@ -269,7 +313,8 @@ async function lancer() {
     setTimeout(lancer, 3000);
     return;
   }
-  $('equipes').href = '/' + location.hash;
+  $('equipes').href = '/' + (quelBot && `?bot=${quelBot}`) + location.hash;
+  for (const v of ['mandats', 'rapports']) $('v-' + v).hidden = !r.complet;
   if (!r.serveurs.length) {
     charge();
     document.body.classList.add('sans-serveur');
@@ -279,8 +324,8 @@ async function lancer() {
   $('serveur').replaceChildren(...r.serveurs.map(s => el('option', { value: s.id, textContent: s.nom })));
   const aller = (id, v) => {
     serveur = $('serveur').value = id; nombres = {}; compteur();
-    $('icone').src = r.serveurs.find(s => s.id === id).icone || '/s/logo.png';
-    history.replaceState(null, '', `/formulaires?serveur=${id}${location.hash}`);
+    $('icone').src = r.serveurs.find(s => s.id === id).icone || LOGO;
+    history.replaceState(null, '', `/formulaires?${quelBot && `bot=${quelBot}&`}serveur=${id}${location.hash}`);
     return montrer(v);
   };
   $('serveur').onchange = () => { quitter() ? aller($('serveur').value, vue) : $('serveur').value = serveur; };

@@ -22,6 +22,7 @@ import discord
 from discord import app_commands, ui
 
 import equipes
+import formulaires
 import insignes
 import papiers
 import rendu
@@ -210,6 +211,7 @@ class Bot(discord.Client):
         print(f"{self.service.nom}, connecté : {self.user} sur {pluriel(len(self.guilds), 'serveur')}.")
         print(f"Pour l'inviter : {self.invitation}")
         print(f"Pour organiser les équipes : {self.site.adresse_de(self.service)}", flush=True)
+        await self.ajouter_prets()
         for g in list(self.guilds):
             if self.ban(g.id):  # réinvité pendant que le bot était arrêté
                 await self.refuser(g)
@@ -221,6 +223,15 @@ class Bot(discord.Client):
         if not self.pret and not self.site.en_ligne and self.service is services.GENDARMERIE:  # pas à chaque reconnexion
             await self.ouvrir_site()
         self.pret = True
+
+    async def ajouter_prets(self):
+        """Les questionnaires Gendarmerie et GIGN, sur le serveur « Gendarme national golden rp »."""
+        for g in self.guilds:
+            if self.salon_matricules(g) and formulaires.ajouter_prets(self.base.conf(g.id)):
+                try:
+                    await self.base.sauver(g.id)
+                except Exception as e:  # gardés en mémoire, enregistrés au prochain changement
+                    print(f"Formulaires prêts non enregistrés : {type(e).__name__} {e}")
 
     # Statistiques : le nombre de membres de chaque serveur, noté toutes les heures.
 
@@ -429,17 +440,27 @@ class Bot(discord.Client):
 
     # Formulaires de demande
 
+    def lien_formulaire(self, guild, f):
+        return f"{self.site.url}/demande/{guild.id}/{f['id']}{self.site.suffixe(self.service)}"
+
     async def publier_formulaire(self, guild, f, salon):
         """Poste le bouton du formulaire, ou met à jour le message déjà présent dans ce salon."""
         async with self.verrous.setdefault(("formulaire", guild.id, f["id"]), asyncio.Lock()):
             image = await asyncio.to_thread(rendu.bandeau, f["titre"], guild.name,
-                                            await self.image(guild.icon))
+                                            await self.image(guild.icon), self.service.theme)
             fichier = discord.File(image, "formulaire.png")
             elements = [ui.MediaGallery(discord.MediaGalleryItem("attachment://formulaire.png",
                                                                  description=f["titre"]))]
             if f["texte"]:
                 elements.append(ui.TextDisplay(f["texte"]))
-            if f["ouvert"]:
+            if "formulaires" in f:  # un seul message pour plusieurs formulaires
+                connus = {x["id"]: x for x in self.base.conf(guild.id).get("formulaires", [])}
+                elements.append(ui.Separator())  # un seul : Discord limite un message à 40 éléments
+                for x in (connus[i] for i in f["formulaires"] if i in connus):
+                    elements.append(ui.Section(f"### {x['titre']}", accessory=ui.Button(
+                        label="Faire une demande", url=self.lien_formulaire(guild, x)))
+                        if x["ouvert"] else ui.TextDisplay(f"### {x['titre']}\nFermé pour le moment"))
+            elif f["ouvert"]:
                 # Le rapport a son propre salon d'arrivée, un formulaire n'en a jamais.
                 if f.get("arrivee"):  # le lien sert de secours quand l'hébergeur a endormi le bot
                     boutons = (ui.Button(label="Faire un rapport", custom_id="gn:rapport",
@@ -447,7 +468,7 @@ class Bot(discord.Client):
                                ui.Button(label="Par le site", url=f"{self.site.url}/rapport/{guild.id}"))
                 else:
                     boutons = (ui.Button(label="Faire une demande",
-                                         url=f"{self.site.url}/demande/{guild.id}/{f['id']}"),)
+                                         url=self.lien_formulaire(guild, f)),)
                 elements.append(ui.ActionRow(*boutons))
             else:
                 elements.append(ui.TextDisplay("Les demandes sont fermées pour le moment."))
@@ -480,7 +501,8 @@ class Bot(discord.Client):
             await salon.send(view=page(
                 ui.TextDisplay(f"**Nouvelle demande : {f['titre']}**\nDe {membre.mention}"),
                 ui.ActionRow(ui.Button(label="Voir la demande",
-                                       url=f"{self.site.url}/formulaires?serveur={guild.id}"))))
+                                       url=f"{self.site.url}/formulaires"
+                                           f"{self.site.suffixe(self.service, serveur=guild.id)}"))))
         except discord.HTTPException as e:
             print(f"Staff non prévenu sur {guild.name} : {e}")
 

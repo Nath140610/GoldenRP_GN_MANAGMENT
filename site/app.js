@@ -552,7 +552,7 @@ function choisirServeur(id) {
   const modif = quand ? `Dernière modification le ${quand}${g.modif.par ? ` par ${g.modif.par}` : ''}` : '';
   $('bandeau').textContent = [g.autre ? 'Lecture seule, tu ne gères pas ce serveur' : g.pause && 'Le bot est en pause sur ce serveur, rien ne peut être modifié', modif].filter(Boolean).join('. ');
   $('bandeau').hidden = !$('bandeau').textContent;
-  $('formulaires').href = `/formulaires?serveur=${g.id}${location.hash}`;
+  $('formulaires').href = `/formulaires?${quelBot && `bot=${quelBot}&`}serveur=${g.id}${location.hash}`;
   $('titre').textContent = g.nom; document.title = `Équipes de ${g.nom}`;
   $('icone').src = g.icone || etat.bots.find(b => b.code === etat.bot)?.logo || '/s/logo.png';
   $('titre-image').value = g.titre; $('titre-image').placeholder = g.nom;
@@ -660,7 +660,6 @@ async function lancer() {
     const autre = etat.bots.find(b => b.code !== etat.bot && b.serveurs.length);
     if (autre) return allerBot(autre.code);
   }
-  $('formulaires').hidden = ici && !ici.complet;
   $('inviter2').onclick = () => ouvrirBots(ici);
   if (ici) $('t-rien').textContent = `Ajoute d'abord le bot ${ici.nom} à ton serveur`;
   document.body.classList.remove('attente');
